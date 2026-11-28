@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -330,7 +331,7 @@ fun VesqenApp(viewModel: VesqenViewModel = viewModel(), openPremiumRequest: Int 
     }
     val lyricsSourcesRevision by application.lyricsResolver.sourcesRevision.collectAsStateWithLifecycle()
 
-    val state = viewModel.uiState
+    val state = viewModel.shellState.value
 
     // #70: the statistics explanation comes first whenever the runtime requires it.
     val usageSnapshot by application.usageStatistics.snapshot.collectAsStateWithLifecycle()
@@ -345,6 +346,7 @@ fun VesqenApp(viewModel: VesqenViewModel = viewModel(), openPremiumRequest: Int 
     }
     VesqenAppContent(
         libraryProjections = viewModel.libraryProjections,
+        focusedPlaybackPosition = viewModel.focusedPlaybackPosition,
         state = state,
         playbackTelemetry = application.playbackTelemetry,
         chainPreferencesRepository = chainPreferencesRepository,
@@ -542,6 +544,7 @@ fun VesqenAppContent(
     onRemoveLyrics: (Long) -> Unit = {},
     onLyricsImportNoticeShown: (Long) -> Unit = {},
     libraryProjections: LibraryProjections = remember { LibraryProjections() },
+    focusedPlaybackPosition: State<Long>? = null,
 ) {
     val appliedMotionPolicy = motionPolicy ?: rememberVesqenMotionPolicy()
     // One host for the cleared-queue and lyrics notices, which sit at the same place: a notice waits
@@ -927,6 +930,7 @@ fun VesqenAppContent(
             destination = destination,
             destinationStateHolder = destinationStateHolder,
             libraryProjections = libraryProjections,
+            focusedPlaybackPosition = focusedPlaybackPosition,
             showNavigation = !useNavigationRail,
             chainOpenedInContext = chainOpenedInContext,
             settingsUnderneath = settingsUnderneath,
@@ -1207,6 +1211,7 @@ private fun VesqenDestinationFrame(
     destination: VesqenDestination,
     destinationStateHolder: SaveableStateHolder,
     libraryProjections: LibraryProjections,
+    focusedPlaybackPosition: State<Long>?,
     showNavigation: Boolean,
     chainOpenedInContext: Boolean,
     settingsUnderneath: Boolean,
@@ -1461,7 +1466,7 @@ private fun VesqenDestinationFrame(
                             onExplainStrictUsbUnavailable = onExplainStrictUsbUnavailable,
                             onOpenAudioOutput = onOpenAudioOutput,
                             onToggleFavorite = onToggleFavorite,
-                            snapshot = state.playback,
+                            snapshot = focusedPlaybackPosition?.let { state.playback.copy(positionMs = it.value) } ?: state.playback,
                             currentTrack = currentTrack,
                             artworkTrack = artworkTrack,
                             onBackToLibrary = onNavigateBack,

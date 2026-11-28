@@ -89,7 +89,11 @@ import io.github.sumirenokai.vesqen.ui.theme.LocalVesqenColors
 import io.github.sumirenokai.vesqen.ui.theme.VesqenDataStyle
 import io.github.sumirenokai.vesqen.ui.theme.VesqenMotionPolicy
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.onTimeout
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.flow.first
 
 /** What Now and the track details need to show lyrics (#169). */
@@ -350,34 +354,49 @@ internal fun lineIndexAtMarker(marker: Int, rows: List<LyricRowBounds>): Int? = 
 }?.lineIndex
 
 /**
- * The current line comes from the last reported position. While playing, the leaf wakes once per
- * line instead of polling, and only while the activity is started: a stopped activity sets no
- * timers (#51). Playback runs at normal speed, so time since the report is added as is. After a
- * stop the old report says nothing about the pause or seek that may have happened meanwhile, so
- * the line waits for the fresh position the poll reports on return.
+ * While started, the lyric clock waits for either a new player position or the next line boundary.
+ * After returning from the background it waits for a new position before extrapolating again.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
 private fun rememberCurrentLyricLine(lyrics: Lyrics.Synced, positionMs: Long, isPlaying: Boolean): Int {
-    var index by remember(lyrics) { mutableIntStateOf(lyrics.lineIndexAt(positionMs)) }
+    val latestPosition by rememberUpdatedState(positionMs)
+    var index by remember(lyrics, isPlaying) { mutableIntStateOf(lyrics.lineIndexAt(positionMs)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lyrics, positionMs, isPlaying) {
-        val anchorPosition = positionMs
-        val anchorTime = SystemClock.elapsedRealtime()
-        index = lyrics.lineIndexAt(anchorPosition)
+    LaunchedEffect(lyrics, isPlaying, lifecycle) {
         if (!isPlaying) return@LaunchedEffect
-        var started = false
+        var lastReportedPosition: Long? = null
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            if (started) return@repeatOnLifecycle
-            started = true
+            val positions = Channel<Long>(Channel.CONFLATED)
+            launch {
+                snapshotFlow { latestPosition }.collect { position ->
+                    if (position != lastReportedPosition) positions.send(position)
+                }
+            }
+            var anchorPosition = positions.receive()
+            var anchorTime = SystemClock.elapsedRealtime()
+            lastReportedPosition = anchorPosition
             while (true) {
                 val position = anchorPosition + (SystemClock.elapsedRealtime() - anchorTime)
                 index = lyrics.lineIndexAt(position)
-                val next = lyrics.lines.getOrNull(index + 1)?.timeMs ?: break
-                delay((next - position).coerceAtLeast(1L))
+                val next = lyrics.lines.getOrNull(index + 1)?.timeMs
+                val report = if (next == null) {
+                    positions.receive()
+                } else {
+                    select<Long?> {
+                        positions.onReceive { it }
+                        onTimeout((next - position).coerceAtLeast(1L)) { null }
+                    }
+                }
+                if (report != null) {
+                    anchorPosition = report
+                    anchorTime = SystemClock.elapsedRealtime()
+                    lastReportedPosition = report
+                }
             }
         }
     }
-    return index
+    return if (isPlaying) index else lyrics.lineIndexAt(positionMs)
 }
 
 /**
