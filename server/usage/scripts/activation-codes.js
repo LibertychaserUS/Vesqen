@@ -7,7 +7,9 @@
 //   node scripts/activation-codes.js verify --key-id 1 --public <SPKI base64> <code>
 //   node scripts/activation-codes.js pool-sql --key-id 1 --codes <codes.csv> --out <pool.sql>
 import {generateKeyPairSync, createPrivateKey, createPublicKey} from 'node:crypto';
-import {existsSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
+import {closeSync, existsSync, fsyncSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {basename, dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {signCode, verifyCode} from '../src/activation-code.js';
 
@@ -27,6 +29,73 @@ function spkiOf(keyObject) {
   return createPublicKey(keyObject).export({format:'der', type:'spki'}).toString('base64');
 }
 
+function issueCodes(count) {
+  const output = resolve(values.out);
+  const requestedLedger = resolve(values.ledger);
+  const ledgerPath = existsSync(requestedLedger)
+    ? realpathSync(requestedLedger)
+    : join(realpathSync(dirname(requestedLedger)), basename(requestedLedger));
+  const lock = `${ledgerPath}.lock`;
+  try {
+    mkdirSync(lock, {mode:0o700});
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error(`ledger locked at ${lock}. No reservation or CSV was created.`);
+    throw error;
+  }
+
+  let outcome = 'No reservation was confirmed. CSV was not published';
+  try {
+    if (existsSync(output)) throw new Error(`${output} exists; refusing to overwrite issued codes`);
+    const hasLedger = existsSync(ledgerPath);
+    if (!hasLedger && !values.init) throw new Error(`${ledgerPath} is missing; pass --init only for a brand-new key`);
+    if (hasLedger && statSync(ledgerPath).nlink > 1) throw new Error('the ledger must not have hard links');
+    const ledger = hasLedger ? JSON.parse(readFileSync(ledgerPath, 'utf8')) : {keys:{}};
+    const pem = readFileSync(values.key, 'utf8');
+    const publicKey = spkiOf(createPrivateKey(pem));
+    const entry = ledger.keys[keyId] ?? {publicKey, lastSerial:0};
+    if (entry.publicKey !== publicKey) throw new Error('the key does not match this key id in the ledger');
+    if (!Number.isSafeInteger(entry.lastSerial) || entry.lastSerial < 0) throw new Error('invalid lastSerial in the ledger');
+    const first = entry.lastSerial + 1;
+    const last = entry.lastSerial + count;
+    const now = Date.now();
+    const rows = ['serial,code'];
+    for (let serial = first; serial <= last; serial++) {
+      rows.push(`${serial},${signCode(pem, {keyId, serial, issuedAtMs:now})}`);
+    }
+
+    ledger.keys[keyId] = {...entry, lastSerial:last};
+    const reservation = join(lock, 'reserved.json');
+    writeFileSync(reservation, JSON.stringify(ledger, null, 2) + '\n', {mode:0o600, flag:'wx', flush:true});
+    renameSync(reservation, ledgerPath);
+    const ledgerDirectory = openSync(dirname(ledgerPath), 'r');
+    try { fsyncSync(ledgerDirectory); }
+    finally { closeSync(ledgerDirectory); }
+    outcome = `Reserved serials ${first}-${last}. CSV was not published`;
+
+    // Publish complete bytes atomically and keep the no-overwrite guarantee.
+    const outputDirectory = realpathSync(dirname(output));
+    if (outputDirectory === lock) throw new Error('the output directory is reserved for the ledger lock');
+    const staging = mkdtempSync(join(outputDirectory, '.activation-csv-'));
+    try {
+      const csv = join(staging, 'codes.csv');
+      writeFileSync(csv, rows.join('\n') + '\n', {mode:0o600, flag:'wx', flush:true});
+      linkSync(csv, join(outputDirectory, basename(output)));
+      outcome = `Reserved serials ${first}-${last}. CSV was published`;
+    } finally {
+      rmSync(staging, {recursive:true});
+    }
+    console.log(`issued serials ${first}-${last} for key ${keyId}`);
+  } catch (error) {
+    throw new Error(`${outcome}. ${error.message}`);
+  } finally {
+    try { rmSync(lock, {recursive:true}); }
+    catch (error) {
+      console.error(`${outcome}. Could not remove ledger lock at ${lock}. ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
+}
+
 if (command === 'keygen') {
   if (!values.out) fail('--out is required');
   if (existsSync(values.out)) fail(`${values.out} exists; refusing to overwrite a key`);
@@ -38,23 +107,8 @@ if (command === 'keygen') {
   if (!values.key || !values.ledger || !values.out || !Number.isInteger(count) || count < 1 || count > 10000) {
     fail('issue needs --key, --key-id, --ledger, --out and --count between 1 and 10000');
   }
-  if (existsSync(values.out)) fail(`${values.out} exists; refusing to overwrite issued codes`);
-  // The ledger is the only record of which serials exist; without it serials could repeat.
-  if (!existsSync(values.ledger) && !values.init) fail(`${values.ledger} is missing; pass --init only for a brand-new key`);
-  const ledger = existsSync(values.ledger) ? JSON.parse(readFileSync(values.ledger, 'utf8')) : {keys:{}};
-  const pem = readFileSync(values.key, 'utf8');
-  const entry = ledger.keys[keyId] ?? {publicKey:spkiOf(createPrivateKey(pem)), lastSerial:0};
-  if (entry.publicKey !== spkiOf(createPrivateKey(pem))) fail('the key does not match this key id in the ledger');
-  const now = Date.now();
-  const rows = ['serial,code'];
-  for (let serial = entry.lastSerial + 1; serial <= entry.lastSerial + count; serial++) {
-    rows.push(`${serial},${signCode(pem, {keyId, serial, issuedAtMs:now})}`);
-  }
-  writeFileSync(values.out, rows.join('\n') + '\n', {mode:0o600, flag:'wx'});
-  ledger.keys[keyId] = {...entry, lastSerial:entry.lastSerial + count};
-  writeFileSync(`${values.ledger}.tmp`, JSON.stringify(ledger, null, 2) + '\n', {mode:0o600});
-  renameSync(`${values.ledger}.tmp`, values.ledger);
-  console.log(`issued serials ${entry.lastSerial + 1}-${entry.lastSerial + count} for key ${keyId}`);
+  try { issueCodes(count); }
+  catch (error) { fail(error.message); }
 } else if (command === 'verify') {
   if (!values.public || positionals.length !== 1) fail('verify needs --key-id, --public and one code');
   console.log(JSON.stringify(verifyCode(positionals[0], {[keyId]:values.public})));

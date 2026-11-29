@@ -31,12 +31,13 @@ test suites verify the same two codes.
 
 ## Why codes never collide
 
-- **Serials are unique per key.** The tool hands them out in order and records the last one in
-  a ledger next to the private key. It refuses to issue without the ledger (except `--init` for a
-  brand-new key), to overwrite a ledger with another key's codes, or to overwrite an output file.
+- **Serials are unique per key.** The tool locks the ledger and durably reserves serials before
+  publishing the CSV. If publication fails after reservation, retrying can leave a gap in the
+  sequence. It refuses to issue without the ledger (except `--init` for a brand-new key), with
+  a mismatched key, or over an existing output file.
 - **Codes cannot be forged.** Without the private key, no change to a code passes the signature
   check, so a serial cannot be invented or edited.
-- **One order gets one code** (Worker, not built yet). In a single atomic statement, the Worker
+- **One order gets one code.** In a single atomic statement, the Worker
   assigns the next unassigned code in its pool to an order. The order id is unique, so a retried
   Stripe event gets the same code back, and two orders can never get the same one.
 
@@ -64,6 +65,11 @@ cd server/usage
 node scripts/activation-codes.js issue --key <private.pem> --key-id 1 \
   --ledger <ledger.json> --count 500 --out <codes.csv>
 ```
+
+Run issuance on a local filesystem that supports durable directory updates and hard links.
+If a process is interrupted and leaves `ledger.json.lock`, check that no issuer is still
+running before removing that lock directory. Reuse the ledger on retry even if the previous
+CSV was never published.
 
 The output holds `serial,code` rows and is written with owner-only permissions. Upload it to the
 Worker's pool when that part exists. Treat unassigned codes like stock: anyone who copies them can
@@ -103,20 +109,24 @@ The usage Worker (`server/usage`) delivers codes; it never signs them.
   - A paid `checkout.session.completed` or `checkout.session.async_payment_succeeded` takes the next
     free code for that order. When the pool is empty it answers 503, so Stripe retries after more
     codes are uploaded.
-  - A full `charge.refunded` revokes the order's code with reason `refund`; `charge.dispute.created`
-    revokes it with reason `dispute`. The first reason stands, and a partial refund keeps the code.
+  - A full `charge.refunded` records a payment revocation with reason `refund`, and
+    `charge.dispute.created` records one with reason `dispute`. The first reason stands.
+    A partial refund keeps the code. A revoked payment cannot receive a code, even if the
+    revocation arrived before checkout fulfillment.
 - **`GET /v1/activation?session=<Checkout Session id>`.** The purchase page's request, readable only
   from `ACTIVATION_ORIGIN`.
   - Returns the order's code, or `410` when it was revoked.
-  - When the event has not arrived yet, it asks Stripe whether the session is paid, using
-    `STRIPE_SECRET_KEY`, a restricted key that can only read Checkout Sessions. A paid session then
-    gets its code; an unpaid one gets `409`.
+  - When a verified payment ID is needed, it looks up the Checkout Session using
+    `STRIPE_SECRET_KEY`, a restricted key that can only read Checkout Sessions. A paid,
+    unrevoked payment gets its code. An unpaid session gets `409`; a payment the Worker cannot
+    identify yet gets `503`.
   - Rate-limited under one fixed key.
 - **Switch.** `ACTIVATION_INGEST` must be `open`; unset or any other value answers 503 before
   anything is read. It ships `closed` until the owner opens sales.
 - **Stored.** The Checkout Session id and payment intent id of the order, the code's key id and
-  serial, and when it was assigned or revoked. No email, name, address or IP. Rows are kept as the
-  license record.
+  serial, and when it was assigned or revoked. Payment revocations are also retained independently
+  by payment intent ID in migration `0004`, with their time and reason. Rows contain no email,
+  name, address or IP.
 
 Every step is idempotent. A retried or late event finds its order already served. Two orders can
 never take the same code, because one statement takes the lowest free code for an order that has none.
