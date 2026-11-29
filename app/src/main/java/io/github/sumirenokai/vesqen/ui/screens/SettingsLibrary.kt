@@ -41,6 +41,7 @@ import io.github.sumirenokai.vesqen.library.parseArtistSeparators
 import io.github.sumirenokai.vesqen.library.parseKeptArtistNames
 import io.github.sumirenokai.vesqen.ui.StorageScanFlow
 import io.github.sumirenokai.vesqen.ui.storageScanPermissionOffText
+import io.github.sumirenokai.vesqen.ui.components.DialogBodyTextButton
 import io.github.sumirenokai.vesqen.ui.components.PaperDivider
 import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
@@ -220,10 +221,10 @@ private fun ArtistSplitTextDialog(
                 )
                 // #416 L-6: Restore defaults acts on the field, so it sits under it in ink. Three
                 // buttons in the button row wrapped at 1.0 text and left Save alone above Cancel.
-                TextButton(
+                DialogBodyTextButton(
                     onClick = { value = defaults },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.restore"),
+                    modifier = Modifier.testTag("$tag.restore"),
                 ) { Text(stringResource(R.string.settings_artist_split_restore)) }
             }
         },

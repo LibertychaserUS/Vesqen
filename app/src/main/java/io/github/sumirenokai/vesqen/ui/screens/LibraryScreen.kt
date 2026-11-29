@@ -112,6 +112,7 @@ import kotlinx.coroutines.withContext
 import io.github.sumirenokai.vesqen.library.LibraryTitleIndex
 import io.github.sumirenokai.vesqen.library.libraryTitleKeys
 import io.github.sumirenokai.vesqen.ui.components.ConfirmDestructiveDialog
+import io.github.sumirenokai.vesqen.ui.components.DialogBodyTextButton
 import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.components.scrollEdgeFade
 import io.github.sumirenokai.vesqen.ui.components.LibraryAlphabetIndex
@@ -1631,10 +1632,10 @@ private fun PlaylistEditDialog(
                 PlaylistNameField(name, taken) { name = it }
                 // #416 L-6: Delete playlist sits under the name, so the button row keeps Cancel and
                 // Save on one line; with three buttons it wrapped at 1.0 text and left Save alone.
-                TextButton(
+                DialogBodyTextButton(
                     onClick = { confirmingDelete = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.library.playlist.delete"),
+                    modifier = Modifier.testTag("vesqen.library.playlist.delete"),
                 ) {
                     Icon(Icons.Filled.Delete, contentDescription = null)
                     Spacer(Modifier.width(VesqenSpacing.xxs))

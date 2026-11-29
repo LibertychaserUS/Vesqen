@@ -24,7 +24,8 @@ import io.github.sumirenokai.vesqen.ui.theme.LocalVesqenColors
 /**
  * Fades the content at each edge of a scrolling area while more of it lies past that edge (#416 L-4,
  * L-7), with a 1 dp hairline on that edge when [hairline] is set. Place it before the scroll
- * modifier, so the hints stay on the viewport's edges rather than move with the content.
+ * modifier, so the hints stay on the viewport's edges rather than move with the content. The
+ * hairline stops [hairlineInset] short of each end of its edge.
  *
  * Nothing animates: a fade shortens with the distance left to scroll and is gone at the end, so it
  * never covers the last line or tab, and reduced motion needs no other path.
@@ -35,10 +36,12 @@ internal fun Modifier.scrollEdgeFade(
     orientation: Orientation,
     length: Dp,
     hairline: Boolean = false,
+    hairlineInset: Dp = 0.dp,
 ): Modifier = edgeFade(
     orientation = orientation,
     length = length,
     hairline = hairline,
+    hairlineInset = hairlineInset,
     hiddenBefore = { scroll.value },
     hiddenAfter = { scroll.maxValue - scroll.value },
 )
@@ -58,6 +61,7 @@ internal fun Modifier.scrollEdgeFade(
     orientation = orientation,
     length = length,
     hairline = hairline,
+    hairlineInset = 0.dp,
     hiddenBefore = { lazyListHiddenBefore(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) },
     hiddenAfter = {
         val info = list.layoutInfo
@@ -73,6 +77,7 @@ private fun Modifier.edgeFade(
     orientation: Orientation,
     length: Dp,
     hairline: Boolean,
+    hairlineInset: Dp,
     hiddenBefore: () -> Int,
     hiddenAfter: () -> Int,
 ): Modifier {
@@ -90,8 +95,9 @@ private fun Modifier.edgeFade(
             val vertical = orientation == Orientation.Vertical
             // A horizontal scroll starts at the right in a right-to-left layout.
             val flipped = !vertical && layoutDirection == LayoutDirection.Rtl
-            edgeHint(if (flipped) after else before, atEnd = false, vertical, hairlineColor)
-            edgeHint(if (flipped) before else after, atEnd = true, vertical, hairlineColor)
+            val inset = hairlineInset.toPx()
+            edgeHint(if (flipped) after else before, atEnd = false, vertical, hairlineColor, inset)
+            edgeHint(if (flipped) before else after, atEnd = true, vertical, hairlineColor, inset)
         }
 }
 
@@ -117,8 +123,11 @@ internal fun lazyListHiddenBefore(firstVisibleIndex: Int, firstVisibleOffset: In
 internal fun lazyListHiddenAfter(lastVisibleIndex: Int, lastVisibleEnd: Int, itemCount: Int, viewportEnd: Int): Int =
     if (lastVisibleIndex < itemCount - 1) Int.MAX_VALUE else lastVisibleEnd - viewportEnd
 
-/** One edge: [depth] px of fade from the top or left edge, or to the bottom or right one [atEnd]. */
-private fun DrawScope.edgeHint(depth: Float, atEnd: Boolean, vertical: Boolean, hairline: Color?) {
+/**
+ * One edge: [depth] px of fade from the top or left edge, or to the bottom or right one [atEnd]. The
+ * fade spans the whole edge; the hairline stops [hairlineInset] px short of each end.
+ */
+private fun DrawScope.edgeHint(depth: Float, atEnd: Boolean, vertical: Boolean, hairline: Color?, hairlineInset: Float) {
     if (depth <= 0f) return
     val extent = if (vertical) size.height else size.width
     val start = if (atEnd) extent - depth else 0f
@@ -134,8 +143,8 @@ private fun DrawScope.edgeHint(depth: Float, atEnd: Boolean, vertical: Boolean, 
         val at = if (atEnd) extent - line else 0f
         drawRect(
             color = hairline,
-            topLeft = if (vertical) Offset(0f, at) else Offset(at, 0f),
-            size = if (vertical) Size(size.width, line) else Size(line, size.height),
+            topLeft = if (vertical) Offset(hairlineInset, at) else Offset(at, hairlineInset),
+            size = if (vertical) Size(size.width - hairlineInset * 2, line) else Size(line, size.height - hairlineInset * 2),
         )
     }
 }

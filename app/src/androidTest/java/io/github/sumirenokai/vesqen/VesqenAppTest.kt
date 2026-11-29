@@ -177,6 +177,7 @@ import io.github.sumirenokai.vesqen.ui.screens.ChainScreen
 import io.github.sumirenokai.vesqen.ui.screens.ChainSummaryMetricIds
 import io.github.sumirenokai.vesqen.ui.theme.VesqenMotionPolicy
 import io.github.sumirenokai.vesqen.ui.screens.ChainNowPlaying
+import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 import io.github.sumirenokai.vesqen.ui.theme.VesqenTheme
 import io.github.sumirenokai.vesqen.verification.OutputVerificationRegistryState
 import io.github.sumirenokai.vesqen.verification.OutputVerificationMatch
@@ -990,9 +991,10 @@ class VesqenAppTest {
      * alone above the other two. Delete playlist now sits under the name and still asks first.
      *
      * Where all three fit one line, as in Chinese, the old row already kept Cancel and Save together.
-     * So the test first checks where Delete playlist is: above Save's line and on the name field's
-     * start edge, which the old dialog fails in any language. The old dialog tagged only Delete
-     * playlist, so Save and the field are found by their text and their action inside the dialog.
+     * So the test first checks where Delete playlist is: above Save's line, which the old dialog fails
+     * in any language, and with its content on the name field's start edge. The old dialog tagged
+     * only Delete playlist, so Save and the field are found by their text and their action inside
+     * the dialog.
      */
     @Test
     fun edit_playlist_keeps_cancel_and_save_on_one_line_with_delete_under_the_name() {
@@ -1014,7 +1016,16 @@ class VesqenAppTest {
         val save = bounds(inDialog(hasText(context.getString(R.string.save))))
         val delete = bounds(composeRule.onNodeWithTag("vesqen.library.playlist.delete"))
         assertTrue("Delete playlist (${delete.bottom}) sits above the line of Save (${save.top})", delete.bottom <= save.top)
-        assertEquals("Delete playlist starts on the name field's edge", field.left.value, delete.left.value, .5f)
+        // Its content, the 24 dp icon and then the label after a 4 dp gap, starts on the field's edge;
+        // the button's own edge lies its padding further out. 1 dp allows for the icon and gap's rounding.
+        val label = bounds(
+            composeRule.onNode(
+                hasText(context.getString(R.string.delete_playlist)) and hasAnyAncestor(hasTestTag("vesqen.library.playlist.delete")),
+                useUnmergedTree = true,
+            ),
+        )
+        val contentStart = label.left - 24.dp - VesqenSpacing.xxs
+        assertEquals("Delete playlist ($contentStart) starts on the name field's edge (${field.left})", field.left.value, contentStart.value, 1f)
 
         composeRule.onNodeWithTag("vesqen.library.playlist.edit-dialog").assertIsDisplayed()
         val cancel = bounds(composeRule.onNodeWithTag("vesqen.library.playlist.cancel"))
