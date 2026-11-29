@@ -41,6 +41,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -987,6 +988,11 @@ class VesqenAppTest {
     /**
      * #416 L-6: Delete playlist, Cancel and Save did not fit one line at default text, so Save sat
      * alone above the other two. Delete playlist now sits under the name and still asks first.
+     *
+     * Where all three fit one line, as in Chinese, the old row already kept Cancel and Save together.
+     * So the test first checks where Delete playlist is: above Save's line and on the name field's
+     * start edge, which the old dialog fails in any language. The old dialog tagged only Delete
+     * playlist, so Save and the field are found by their text and their action inside the dialog.
      */
     @Test
     fun edit_playlist_keeps_cancel_and_save_on_one_line_with_delete_under_the_name() {
@@ -1002,14 +1008,18 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.library.mode.playlists").performScrollTo().performClick()
         composeRule.onNodeWithText("Night").performClick()
         composeRule.onNodeWithContentDescription(context.getString(R.string.edit_playlist)).performClick()
+        fun bounds(node: SemanticsNodeInteraction) = node.assertIsDisplayed().getUnclippedBoundsInRoot()
+        fun inDialog(matcher: SemanticsMatcher) = composeRule.onNode(matcher and hasAnyAncestor(isDialog()))
+        val field = bounds(inDialog(hasSetTextAction()))
+        val save = bounds(inDialog(hasText(context.getString(R.string.save))))
+        val delete = bounds(composeRule.onNodeWithTag("vesqen.library.playlist.delete"))
+        assertTrue("Delete playlist (${delete.bottom}) sits above the line of Save (${save.top})", delete.bottom <= save.top)
+        assertEquals("Delete playlist starts on the name field's edge", field.left.value, delete.left.value, .5f)
+
         composeRule.onNodeWithTag("vesqen.library.playlist.edit-dialog").assertIsDisplayed()
-        fun bounds(tag: String) = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
-        val save = bounds("vesqen.library.playlist.save")
-        val cancel = bounds("vesqen.library.playlist.cancel")
-        val delete = bounds("vesqen.library.playlist.delete")
+        val cancel = bounds(composeRule.onNodeWithTag("vesqen.library.playlist.cancel"))
         assertEquals("Cancel and Save share a line", save.top.value, cancel.top.value, 1f)
         assertTrue("Cancel comes before Save", cancel.right <= save.left)
-        assertTrue("Delete playlist sits above the buttons", delete.bottom <= save.top)
         assertClickablesAtLeast48Dp("Edit playlist dialog")
         composeRule.onNodeWithTag("vesqen.library.playlist.delete").performClick()
         composeRule.onNodeWithTag("vesqen.library.playlist.delete-confirm").assertIsDisplayed()

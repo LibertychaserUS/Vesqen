@@ -206,6 +206,10 @@ class ArtistSplitUiTest {
     /**
      * #416 L-6: Save, Restore defaults and Cancel did not fit one line at default text, so Save sat
      * alone above the other two. Restore defaults now sits under the field.
+     *
+     * Where all three fit one line, as in Chinese, the old row already kept Cancel and Save together.
+     * So the test first checks where Restore defaults is, through tags the old dialog had as well:
+     * above Save's line and on the field's start edge, which the old dialog fails in any language.
      */
     @Test
     fun aListDialogKeepsCancelAndSaveOnOneLineWithRestoreUnderTheField() {
@@ -215,14 +219,16 @@ class ArtistSplitUiTest {
         val tag = "vesqen.settings.artist-separators.dialog"
         fun bounds(part: String) = compose.onNodeWithTag("$tag.$part").assertIsDisplayed().getUnclippedBoundsInRoot()
         val save = bounds("save")
-        val cancel = bounds("cancel")
         val restore = bounds("restore")
         val input = bounds("input")
+        assertTrue("Restore defaults (${restore.bottom}) sits above the line of Save (${save.top})", restore.bottom <= save.top)
+        assertTrue("Restore defaults sits under the field", restore.top >= input.bottom)
+        assertEquals("Restore defaults starts on the field's edge", input.left.value, restore.left.value, .5f)
+        assertTrue("Restore defaults keeps a 48 dp target", restore.height >= 48.dp - 0.5.dp)
+
+        val cancel = bounds("cancel")
         assertEquals("Cancel and Save share a line", save.top.value, cancel.top.value, 1f)
         assertTrue("Cancel comes before Save", cancel.right <= save.left)
-        assertTrue("Restore defaults sits under the field", restore.top >= input.bottom)
-        assertTrue("Restore defaults sits above the buttons", restore.bottom <= save.top)
-        assertTrue("Restore defaults keeps a 48 dp target", restore.height >= 48.dp - 0.5.dp)
     }
 
     @Test
