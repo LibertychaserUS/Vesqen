@@ -92,6 +92,8 @@ fun PrivacyPolicyScreen(
                     backTag = "vesqen.privacy.back",
                     onBack = onBack,
                     titleStyle = MaterialTheme.typography.headlineLarge.pageTitle(),
+                    // Japanese at 200 % text needs three lines at 320 dp; the title was never cut.
+                    titleMaxLines = Int.MAX_VALUE,
                 )
             }
             if (webUrl.isNotBlank()) {

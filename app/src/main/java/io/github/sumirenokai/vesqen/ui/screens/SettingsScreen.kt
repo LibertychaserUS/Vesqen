@@ -458,8 +458,9 @@ private fun SettingsTitle() {
 }
 
 /**
- * Header for pages opened from Settings: back arrow and a page title. [titleStyle] changes the size
- * only; the privacy policy keeps its larger title in the same place as every other page (#416 L-13).
+ * Header for pages opened from Settings: back arrow and a page title. [titleStyle] and
+ * [titleMaxLines] change the title only; the privacy policy keeps its larger title, which it never
+ * cut short, in the same place as every other page (#416 L-13).
  */
 @Composable
 internal fun SettingsDetailHeader(
@@ -467,6 +468,7 @@ internal fun SettingsDetailHeader(
     backTag: String,
     onBack: () -> Unit,
     titleStyle: TextStyle = MaterialTheme.typography.headlineSmall.pageTitle(),
+    titleMaxLines: Int = 2,
 ) {
     Row(
         modifier = Modifier
@@ -482,7 +484,7 @@ internal fun SettingsDetailHeader(
         Text(
             text = title,
             style = titleStyle,
-            maxLines = 2,
+            maxLines = titleMaxLines,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },
         )
