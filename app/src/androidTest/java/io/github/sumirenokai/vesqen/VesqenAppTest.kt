@@ -1413,9 +1413,34 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.report.failure").assertIsDisplayed().assertTextEquals(context.getString(R.string.report_failure_no_app))
         composeRule.runOnIdle { reporter.emit(DeviceReportState.Sent(artifact, DeviceReportDelivery.EMAIL)) }
         composeRule.onNodeWithTag("vesqen.report.shared").assertIsDisplayed()
-        composeRule.onNodeWithTag("vesqen.report").performScrollToNode(hasTestTag("vesqen.report.start-over"))
-        composeRule.onNodeWithTag("vesqen.report.start-over").performClick()
+        // Start over sits with the send buttons, so it shows without scrolling (#416 L-14).
+        composeRule.onNodeWithTag("vesqen.report.start-over").assertIsDisplayed().performClick()
         composeRule.runOnIdle { assertEquals(DeviceReportState.Editing, reporter.snapshot.value.state) }
+    }
+
+    /**
+     * #416 L-14: the rule above the send buttons was the card's divider, inset on one side only, and
+     * Start over stood alone after the whole preview.
+     */
+    @Test
+    fun device_report_rule_keeps_the_page_margin_and_start_over_joins_the_send_buttons() {
+        val reporter = FakeDeviceReporter()
+        render(grantedState(), deviceReporter = reporter, reportUploadAvailable = false)
+        openDeviceReport()
+        val artifact = DeviceReportArtifact(("{\"schemaVersion\":1,\"x\":\"" + "a".repeat(45_000) + "\"}\n").toByteArray(Charsets.UTF_8))
+        composeRule.runOnIdle { reporter.emit(DeviceReportState.Preview(artifact)) }
+
+        val page = composeRule.onNodeWithTag("vesqen.report").getUnclippedBoundsInRoot()
+        val rule = composeRule.onNodeWithTag("vesqen.report.divider").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals("The rule keeps the 24 dp margin on the left", (page.left + 24.dp).value, rule.left.value, .5f)
+        assertEquals("The rule keeps the 24 dp margin on the right", (page.right - 24.dp).value, rule.right.value, .5f)
+
+        val email = composeRule.onNodeWithTag("vesqen.report.email").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val startOver = composeRule.onNodeWithTag("vesqen.report.start-over").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Start over sits under Share and Email", startOver.top >= email.bottom)
+        val pageCentre = (page.left + page.right) / 2
+        val startOverCentre = (startOver.left + startOver.right) / 2
+        assertTrue("Start over is centred", abs((startOverCentre - pageCentre).value) <= 1f)
     }
 
     @Test
