@@ -486,25 +486,7 @@ internal class UsbOutputCoordinator(
                 publishDirect(UsbOutputPhase.APPLYING, "direct_usb.configured_not_playing")
                 return
             }
-            if (status.phase == UsbOutputPhase.ACTIVE) {
-                // Pause/focus-loss callbacks can race the playback thread. Close the gate before
-                // revoking ACTIVE so buffered or newly resumed PCM cannot pass until reverified.
-                val activeOutput = synchronized(lock) { currentAudioOutput }
-                if (activeOutput == null || runCatching(activeOutput::mute).isFailure) {
-                    failClosed(
-                        UsbOutputFailure.PLATFORM_ERROR,
-                        "strict_usb.output_mute_failed",
-                    )
-                    return
-                }
-                publish(
-                    phase = UsbOutputPhase.APPLYING,
-                    device = synchronized(lock) { selectedDevice },
-                    source = sourceFormat,
-                    sink = synchronized(lock) { selectedMixerFormat },
-                    decisionCode = "strict_usb.configured_not_playing",
-                )
-            }
+            suspendActiveOfficialOutput()
             return
         }
         synchronized(lock) {
@@ -538,8 +520,36 @@ internal class UsbOutputCoordinator(
     }
 
     override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+        val wasFocusSuppressed = focusSuppressed
         focusSuppressed = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         reconcileInterruption()
+        if (focusSuppressed) {
+            suspendActiveOfficialOutput()
+        } else if (wasFocusSuppressed && stateRepository.snapshot().phase == UsbOutputPhase.APPLYING) {
+            // The renderer may already have requested play while the focus callback was pending.
+            synchronized(lock) { currentAudioTrack }?.let { track ->
+                evaluateRoute(track)
+                scheduleRouteVerificationTimeout(track)
+            }
+        }
+    }
+
+    private fun suspendActiveOfficialOutput(): Boolean {
+        if (!stateRepository.snapshot().isOfficialMixerActive) return false
+        // Application and renderer callbacks can race. Close the gate before revoking ACTIVE.
+        val activeOutput = synchronized(lock) { currentAudioOutput }
+        if (activeOutput == null || runCatching(activeOutput::mute).isFailure) {
+            failClosed(UsbOutputFailure.PLATFORM_ERROR, "strict_usb.output_mute_failed")
+            return true
+        }
+        publish(
+            phase = UsbOutputPhase.APPLYING,
+            device = synchronized(lock) { selectedDevice },
+            source = sourceFormat,
+            sink = synchronized(lock) { selectedMixerFormat },
+            decisionCode = "strict_usb.configured_not_playing",
+        )
+        return true
     }
 
     /** Main-thread audio-mode adapter seam, also used to exercise overlapping call/focus events. */
@@ -604,6 +614,7 @@ internal class UsbOutputCoordinator(
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState != player?.playbackState || (playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED)) return
         if (interrupted) cancelInterruptedPlayback()
+        suspendActiveOfficialOutput()
         if (directOutputOpened) {
             directRoute?.invalidateOutput()
             directSources.clear()
@@ -1227,7 +1238,9 @@ internal class UsbOutputCoordinator(
             )
             return
         }
-        if (!activePlayer.playWhenReady) {
+        if (!canPlayOfficialOutput(activePlayer)) {
+            // The route callback can see the new player state before its listener is dispatched.
+            if (suspendActiveOfficialOutput()) return
             publish(
                 phase = UsbOutputPhase.APPLYING,
                 device = targetDevice,
@@ -1290,9 +1303,13 @@ internal class UsbOutputCoordinator(
             device = targetDevice,
             source = sourceFormat,
             sink = targetFormat,
-            decisionCode = "strict_usb.active",
+            decisionCode = OFFICIAL_USB_ACTIVE,
         )
     }
+
+    private fun canPlayOfficialOutput(player: ExoPlayer): Boolean =
+        player.playWhenReady && !focusSuppressed &&
+            player.playbackState != Player.STATE_IDLE && player.playbackState != Player.STATE_ENDED
 
     private fun scheduleRouteVerificationTimeout(track: AudioTrack) {
         val expectedGeneration = synchronized(lock) {
@@ -1304,7 +1321,7 @@ internal class UsbOutputCoordinator(
                     currentAudioTrack === track &&
                         currentAudioTrackGeneration == expectedGeneration &&
                         isGenerationCurrentLocked(expectedGeneration)
-                } && player?.playWhenReady == true &&
+                } && player?.let(::canPlayOfficialOutput) == true &&
                     stateRepository.snapshot().phase == UsbOutputPhase.APPLYING
                 if (!stillWaiting) return@postDelayed
                 if (runCatching { track.routedDevice }.getOrNull() == null) {

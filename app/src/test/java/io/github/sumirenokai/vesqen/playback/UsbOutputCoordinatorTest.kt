@@ -104,7 +104,13 @@ class UsbOutputCoordinatorTest {
     private val playerCalls = mutableListOf<String>()
     /** Robolectric cannot play an item to its end, so a natural change sets the period Media3 would report. */
     private var playingPeriodIndex: Int? = null
-    private val player = recordingPlayer(realPlayer, playerCalls) { playingPeriodIndex }
+    private var reportedPlaybackState: Int? = null
+    private val player = recordingPlayer(
+        realPlayer,
+        playerCalls,
+        periodIndex = { playingPeriodIndex },
+        playbackState = { reportedPlaybackState },
+    )
     private val dac = audioDevice(id = 11)
     private var strictAllowed = true
     private lateinit var coordinator: UsbOutputCoordinator
@@ -991,6 +997,60 @@ class UsbOutputCoordinatorTest {
     }
 
     // Pausing and reopening the gate
+
+    @Test
+    fun `stopping strict official playback closes the gate even when play is still requested`() {
+        val output = reachActive()
+
+        player.stop()
+        idle()
+
+        assertTrue(player.playWhenReady)
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        output.play()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+    }
+
+    @Test
+    fun `a route callback that sees the end of playback before the state callback closes the gate`() {
+        val output = reachActive()
+
+        // Make the terminal state visible before delivering its listener callback.
+        reportedPlaybackState = Player.STATE_ENDED
+        ShadowAudioTrack.setRoutedDevice(null)
+        ShadowAudioTrack.setRoutedDevice(dac)
+        idle()
+
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+    }
+
+    @Test
+    fun `transient focus loss gates strict official playback until playback resumes`() {
+        val output = reachActive()
+
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        assertTrue(player.playWhenReady)
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        // A renderer play request and route verification can arrive during suppression.
+        output.pause()
+        output.play()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        idle()
+        assertStatus(UsbOutputPhase.ACTIVE, "strict_usb.active")
+        assertTrue(output.write(pcm(), 1, 0))
+    }
 
     @Test
     fun `pausing closes the gate and revokes active until the output plays again`() {
@@ -3168,12 +3228,18 @@ class UsbOutputCoordinatorTest {
         }
 
         /** Keeps ExoPlayer's real state and callback order while recording the commands it receives. */
-        fun recordingPlayer(delegate: ExoPlayer, calls: MutableList<String>, periodIndex: () -> Int? = { null }): ExoPlayer =
+        fun recordingPlayer(
+            delegate: ExoPlayer,
+            calls: MutableList<String>,
+            periodIndex: () -> Int?,
+            playbackState: () -> Int?,
+        ): ExoPlayer =
             Proxy.newProxyInstance(
                 ExoPlayer::class.java.classLoader,
                 arrayOf(ExoPlayer::class.java),
             ) { _, method, arguments ->
                 if (method.name == "getCurrentPeriodIndex") periodIndex()?.let { return@newProxyInstance it }
+                if (method.name == "getPlaybackState") playbackState()?.let { return@newProxyInstance it }
                 when (method.name) {
                     in RECORDED_COMMANDS -> calls += method.name
                     "setPreferredAudioDevice" ->
