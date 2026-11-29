@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
             VesqenTheme {
                 // UiAutomator sees test tags as resource IDs; the Baseline Profile generator finds screens by them (#50).
                 val usbVolume = (application as VesqenApplication).directUsbVolume
-                val keepAlive = (application as VesqenApplication).screenOffKeepAlive.takeIf { BuildConfig.DIRECT_USB_ENABLED }
+                val keepAlive = if (BuildConfig.DIRECT_USB_ENABLED) (application as VesqenApplication).screenOffKeepAlive else null
                 CompositionLocalProvider(
                     LocalDirectUsbVolume provides usbVolume,
                     LocalScreenOffKeepAlive provides keepAlive,
