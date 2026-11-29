@@ -189,7 +189,9 @@ private fun readDff(start: ByteArray, source: DsdHeaderSource, fileLength: Long?
         val id = String(header, 0, 4, Charsets.US_ASCII)
         // A truncated file may still play audio within the form's declared sound chunk.
         val end = if (id == "DSD ") formEnd else readableEnd
-        val padded = dffPaddedSize(size, end - position) ?: return DsdHeaderResult.Unreadable
+        // The sound chunk ends this walk, so it needs no trailing alignment byte.
+        val padded = (if (id == "DSD ") size.takeIf { it in 0..end - position }
+            else dffPaddedSize(size, end - position)) ?: return DsdHeaderResult.Unreadable
         when (id) {
             "PROP" -> {
                 if (size > MAX_DFF_PROPERTY_BYTES) return DsdHeaderResult.Unreadable
@@ -362,11 +364,11 @@ internal fun InputStream.openDsdId3(declaredLength: Long?): InputStream? {
         val header = readArtworkExact(12) ?: return null
         position += 12
         val size = header.be64(4)
-        val next = dffPaddedSize(size, readableEnd - position) ?: return null
         // Writers differ in the ID's case, as they do for AIFF's ID3 chunk.
         if (String(header, 0, 4, Charsets.US_ASCII).equals("ID3 ", ignoreCase = true)) {
-            return if (size >= 10) BoundedArtworkInputStream(this, size) else null
+            return if (size in 10..readableEnd - position) BoundedArtworkInputStream(this, size) else null
         }
+        val next = dffPaddedSize(size, readableEnd - position) ?: return null
         if (!skipArtworkExactly(next)) return null
         position += next
     }

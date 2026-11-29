@@ -149,6 +149,41 @@ class StorageScanCatalogTest {
     }
 
     @Test
+    fun `a favorite keeps its ID when renamed beside an excluded copy`() = withStore { store ->
+        val root = temporary.newFolder("mounted")
+        val pcm = PcmFiles.wavBytes(IntArray(882), 44_100, 16, 2)
+        val modified = 1_700_000_000_000L
+        val oldFiles = listOf("Music/Song.wav", "Ringtones/Song.wav").map { path ->
+            val listed = storageSong(path, root = root.path)
+            listed.file.parentFile?.mkdirs()
+            listed.file.writeBytes(pcm)
+            assertTrue(listed.file.setLastModified(modified))
+            listed.copy(lastModifiedMs = modified, sizeBytes = pcm.size.toLong())
+        }
+        scanStorage(store, *oldFiles.toTypedArray(), isPlayable = { _, _ -> true })
+        val original = store.readTracks(listOf(LibrarySourceId.STORAGE))
+            .single { it.contentUri == Uri.fromFile(oldFiles.first().file).toString() }
+        store.setFavorite(original.id, true)
+        val playlist = requireNotNull(store.createPlaylist("Favorites"))
+        store.addTrackToPlaylist(playlist, original.id)
+
+        val scan = storageScan(root).apply { setEnabled(true) }
+        AndroidLibraryCatalog(context, store, folderGrants = { emptyList() }, storageScan = scan).use { catalog ->
+            runBlocking { catalog.refresh(includeDeviceLibrary = false) {} }
+            val renamed = File(root, "Music/Song2.wav")
+            assertTrue(oldFiles.first().file.renameTo(renamed))
+            val result = runBlocking { catalog.refresh(includeDeviceLibrary = false) {} }
+
+            assertEquals(LibrarySourceScanStatus.COMPLETED, result.sourceResults.single().status)
+            val visible = result.snapshot.tracks.single()
+            assertEquals(Uri.fromFile(renamed).toString(), visible.contentUri)
+            assertEquals(original.id, visible.id)
+            assertTrue(visible.isFavorite)
+            assertEquals(listOf(original.id), store.readPlaylists().single().trackIds)
+        }
+    }
+
+    @Test
     fun `an unmounted card retains its favorite when the same recording appears on the phone`() = withStore { store ->
         val card = storageSong("Music/Dawn.flac", volume = "1a2b-3c4d", root = "/storage/1A2B-3C4D")
         val phone = storageSong("Music/Dawn.flac")
