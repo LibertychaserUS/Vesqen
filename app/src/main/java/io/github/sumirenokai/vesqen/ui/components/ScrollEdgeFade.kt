@@ -2,6 +2,7 @@ package io.github.sumirenokai.vesqen.ui.components
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -32,6 +33,46 @@ internal fun Modifier.scrollEdgeFade(
     orientation: Orientation,
     length: Dp,
     hairline: Boolean = false,
+): Modifier = edgeFade(
+    orientation = orientation,
+    length = length,
+    hairline = hairline,
+    hiddenBefore = { scroll.value },
+    hiddenAfter = { scroll.maxValue - scroll.value },
+)
+
+/**
+ * The same hints on a lazy list that is not reversed (#416 L-4, the Jump to letter list). A lazy
+ * list knows how far it reaches past an edge only while its first or last item shows; further in,
+ * at least a whole item lies past the edge, which counts as a full fade.
+ */
+@Composable
+internal fun Modifier.scrollEdgeFade(
+    list: LazyListState,
+    orientation: Orientation,
+    length: Dp,
+    hairline: Boolean = false,
+): Modifier = edgeFade(
+    orientation = orientation,
+    length = length,
+    hairline = hairline,
+    hiddenBefore = { lazyListHiddenBefore(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) },
+    hiddenAfter = {
+        val info = list.layoutInfo
+        info.visibleItemsInfo.lastOrNull()?.let { last ->
+            lazyListHiddenAfter(last.index, last.offset + last.size, info.totalItemsCount, info.viewportEndOffset)
+        } ?: 0
+    },
+)
+
+/** [hiddenBefore] and [hiddenAfter] are read while drawing, so scrolling redraws without recomposing. */
+@Composable
+private fun Modifier.edgeFade(
+    orientation: Orientation,
+    length: Dp,
+    hairline: Boolean,
+    hiddenBefore: () -> Int,
+    hiddenAfter: () -> Int,
 ): Modifier {
     val hairlineColor = LocalVesqenColors.current.hairline.takeIf { hairline }
     return this
@@ -40,8 +81,8 @@ internal fun Modifier.scrollEdgeFade(
         .drawWithContent {
             drawContent()
             val fadeLength = length.toPx()
-            val before = scrollEdgeFadeLength(scroll.value, fadeLength)
-            val after = scrollEdgeFadeLength(scroll.maxValue - scroll.value, fadeLength)
+            val before = scrollEdgeFadeLength(hiddenBefore(), fadeLength)
+            val after = scrollEdgeFadeLength(hiddenAfter(), fadeLength)
             val vertical = orientation == Orientation.Vertical
             // A horizontal scroll starts at the right in a right-to-left layout.
             val flipped = !vertical && layoutDirection == LayoutDirection.Rtl
@@ -53,6 +94,14 @@ internal fun Modifier.scrollEdgeFade(
 /** The fade at an edge: the full length while at least that much lies past it, then what is left. */
 internal fun scrollEdgeFadeLength(hiddenPx: Int, fadeLengthPx: Float): Float =
     hiddenPx.coerceAtLeast(0).toFloat().coerceAtMost(fadeLengthPx)
+
+/** Pixels of a lazy list past its start edge: the first item's scrolled part, or more than any fade. */
+internal fun lazyListHiddenBefore(firstVisibleIndex: Int, firstVisibleOffset: Int): Int =
+    if (firstVisibleIndex > 0) Int.MAX_VALUE else firstVisibleOffset
+
+/** Pixels past its end edge: what is left of the last item, or more than any fade before it shows. */
+internal fun lazyListHiddenAfter(lastVisibleIndex: Int, lastVisibleEnd: Int, itemCount: Int, viewportEnd: Int): Int =
+    if (lastVisibleIndex < itemCount - 1) Int.MAX_VALUE else lastVisibleEnd - viewportEnd
 
 /** One edge: [depth] px of fade from the top or left edge, or to the bottom or right one [atEnd]. */
 private fun DrawScope.edgeHint(depth: Float, atEnd: Boolean, vertical: Boolean, hairline: Color?) {
