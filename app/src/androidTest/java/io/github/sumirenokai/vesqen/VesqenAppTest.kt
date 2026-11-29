@@ -1515,14 +1515,24 @@ class VesqenAppTest {
         )
         openDeviceReport()
         val artifact = DeviceReportArtifact(("{\"schemaVersion\":1,\"x\":\"" + "a".repeat(45_000) + "\"}\n").toByteArray(Charsets.UTF_8))
+        // The header and preview keep at least the height the result and the actions take.
+        fun assertPreviewKeepsItsShare() {
+            val preview = composeRule.onNodeWithTag("vesqen.report").getUnclippedBoundsInRoot()
+            val actions = composeRule.onNodeWithTag("vesqen.report.actions").getUnclippedBoundsInRoot()
+            assertTrue(
+                "The preview (${preview.height}) is at least as tall as the actions (${actions.height})",
+                preview.height.value >= actions.height.value - .5f,
+            )
+        }
         composeRule.runOnIdle { reporter.emit(DeviceReportState.Preview(artifact)) }
         composeRule.onNodeWithTag("vesqen.report.back").assertIsDisplayed()
-        composeRule.onNodeWithTag("vesqen.report.preview.0").assertIsDisplayed()
+        assertPreviewKeepsItsShare()
 
         val receipt = "00000000-0000-4000-8000-000000000000"
         composeRule.runOnIdle { reporter.emit(DeviceReportState.Sent(artifact, DeviceReportDelivery.UPLOAD, receipt)) }
         composeRule.onNodeWithTag("vesqen.report.receipt").assertIsDisplayed()
         composeRule.onNodeWithTag("vesqen.report.back").assertIsDisplayed()
+        assertPreviewKeepsItsShare()
         // The result and the actions scroll inside their own area under the preview.
         composeRule.onNodeWithTag("vesqen.report.email").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("vesqen.report.start-over").performScrollTo().assertIsDisplayed().performClick()
