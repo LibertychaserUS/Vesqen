@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sumirenokai.vesqen.library.AudioTrack
 import io.github.sumirenokai.vesqen.lyrics.ImportedLyrics
@@ -421,6 +423,21 @@ class NowLyricsUiTest {
         compose.onNodeWithText(context.getString(R.string.lyrics_folder_hint)).assertIsDisplayed()
         compose.onNodeWithTag("vesqen.now.lyrics.import").performClick()
         assertEquals(listOf(track.id), imports)
+    }
+
+    /**
+     * #416 L-5: on a 320 dp phone the folder hint pushed Import lyrics half out of the stage. The hint
+     * now gives way first, so the button stays whole and keeps its 48 dp target.
+     */
+    @Test
+    fun aShortStageKeepsImportLyricsWhole() {
+        setNow(lyrics = TrackLyrics.None(folderHint = true), width = 320.dp, height = 533.dp)
+
+        compose.onNodeWithText(context.getString(R.string.lyrics_none)).assertIsDisplayed()
+        val stage = compose.onNodeWithTag("vesqen.now.lyrics").getUnclippedBoundsInRoot()
+        val button = compose.onNodeWithTag("vesqen.now.lyrics.import").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Import lyrics is ${button.height} tall", button.height >= 48.dp - .5.dp)
+        assertTrue("Import lyrics ($button) lies wholly inside the stage ($stage)", button.top >= stage.top && button.bottom <= stage.bottom + .5.dp)
     }
 
     @Test
