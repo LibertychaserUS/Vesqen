@@ -1,5 +1,7 @@
 package io.github.sumirenokai.vesqen.usb.session
 
+import android.hardware.usb.UsbConfiguration
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
@@ -11,7 +13,10 @@ interface UsbLink {
     val fileDescriptor: Int
     val permissionGranted: Boolean get() = true
     val connected: Boolean get() = true
+    val configurationValue: Int? get() = null
     val control: UsbControlTransfer
+
+    fun isConfigurationActive(): Boolean = true
 
     /** Claims the interface's alternate setting 0, taking it from the kernel driver. */
     fun claim(interfaceNumber: Int): Boolean
@@ -27,16 +32,20 @@ interface UsbLink {
 class AndroidUsbLink(
     private val device: UsbDevice,
     private val connection: UsbDeviceConnection,
+    private val configuration: UsbConfiguration,
     private val permission: () -> Boolean = { true },
     private val connectionPresent: () -> Boolean = { true },
 ) : UsbLink {
     override val permissionGranted: Boolean get() = permission()
     override val connected: Boolean get() = connectionPresent()
     override val fileDescriptor: Int get() = connection.fileDescriptor
+    override val configurationValue: Int get() = configuration.id
 
     override val control = UsbControlTransfer { requestType, request, value, index, buffer, length, timeoutMs ->
         connection.controlTransfer(requestType, request, value, index, buffer, length, timeoutMs)
     }
+
+    override fun isConfigurationActive(): Boolean = device.activeUsbConfiguration(connection)?.id == configurationValue
 
     override fun claim(interfaceNumber: Int): Boolean =
         interfaceWith(interfaceNumber, alternate = 0)?.let { connection.claimInterface(it, true) } ?: false
@@ -49,7 +58,27 @@ class AndroidUsbLink(
 
     override fun close() = connection.close()
 
-    private fun interfaceWith(number: Int, alternate: Int): UsbInterface? = (0 until device.interfaceCount)
-        .map(device::getInterface)
-        .firstOrNull { it.id == number && it.alternateSetting == alternate }
+    private fun interfaceWith(number: Int, alternate: Int): UsbInterface? =
+        configuration.interfaceWith(number, alternate)
 }
+
+/** The single-configuration path has no ambiguous interface numbers and needs no extra transfer. */
+fun UsbDevice.activeUsbConfiguration(connection: UsbDeviceConnection): UsbConfiguration? {
+    if (configurationCount == 0) return null
+    if (configurationCount == 1) return getConfiguration(0)
+    val control = UsbControlTransfer(connection::controlTransfer)
+    val active = control.readConfigurationValue() ?: return null
+    return (0 until configurationCount).map(::getConfiguration).singleOrNull { it.id == active }
+}
+
+fun UsbConfiguration.interfaceWith(number: Int, alternate: Int): UsbInterface? =
+    (0 until interfaceCount).map(::getInterface).firstOrNull { it.id == number && it.alternateSetting == alternate }
+
+internal fun UsbControlTransfer.readConfigurationValue(): Int? {
+    val value = ByteArray(1)
+    val count = transfer(UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_STANDARD, GET_CONFIGURATION, 0, 0, value, 1, CONFIGURATION_TIMEOUT_MS)
+    return if (count == value.size) (value[0].toInt() and 0xff).takeIf { it != 0 } else null
+}
+
+private const val GET_CONFIGURATION = 0x08
+private const val CONFIGURATION_TIMEOUT_MS = 500

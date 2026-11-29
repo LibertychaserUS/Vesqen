@@ -169,14 +169,14 @@ class UsbChainProbeActivity : UsbProbeBaseActivity() {
                 report("Could not open the device")
                 return@thread
             }
-            val planned = planFor(connection, bits)
+            val planned = planFor(device, connection, bits)
             if (planned == null) {
                 connection.close()
                 return@thread
             }
-            val (function, plan) = planned
+            val (configuration, function, plan) = planned
             val volume = intent.getIntExtra(EXTRA_VOLUME, START_VOLUME)
-            session = ChainUsb(device, usbManager, connection, function, plan, volume, ::report)
+            session = ChainUsb(device, usbManager, connection, configuration, function, plan, volume, ::report)
             val tracks = ChainTracks.write(File(filesDir, "usb-chain"), plan.bitResolution)
             try {
                 ContextCompat.registerReceiver(

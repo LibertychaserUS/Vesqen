@@ -359,7 +359,7 @@ private class AltBuilder(private val alternate: Int, protocol: Int) {
     private var kind: UacPcmKind? = null
     private var general: Pair<Int, Int>? = null
     private var format: UacFormat? = null
-    private var endpointSetsSampleRate = false
+    private val sampleRateControlEndpoints = mutableSetOf<Int>()
 
     fun readInterface(d: Descriptor) {
         when (version) {
@@ -465,13 +465,20 @@ private class AltBuilder(private val alternate: Int, protocol: Int) {
     fun readClassEndpoint(d: Descriptor) {
         if (d.u8(2) != EP_GENERAL || version != UacVersion.UAC1) return
         d.requireLength(7, "UAC1 endpoint general")
-        endpointSetsSampleRate = d.u8(3) and 0b1 != 0
+        val endpointIndex = endpoints.lastIndex
+        if (endpointIndex < 0) return
+        if (d.u8(3) and 0b1 != 0) {
+            sampleRateControlEndpoints += endpointIndex
+        } else {
+            sampleRateControlEndpoints -= endpointIndex
+        }
     }
 
     fun build(): UacAltSetting {
         val isFeedback = { endpoint: UacEndpoint ->
             endpoint.usage == UacEndpointUsage.FEEDBACK || endpoints.any { it.names(endpoint) }
         }
+        val dataEndpointIndex = endpoints.indexOfFirst { !isFeedback(it) }
         return UacAltSetting(
             version = version,
             alternateSetting = alternate,
@@ -482,9 +489,9 @@ private class AltBuilder(private val alternate: Int, protocol: Int) {
                 val (formatType, channels) = general ?: (FORMAT_TYPE_I to parsed.channels)
                 parsed.copy(kind = kind, isTypeI = parsed.isTypeI && formatType == FORMAT_TYPE_I, channels = channels)
             },
-            dataEndpoint = endpoints.firstOrNull { !isFeedback(it) },
+            dataEndpoint = endpoints.getOrNull(dataEndpointIndex),
             feedbackEndpoint = endpoints.firstOrNull(isFeedback),
-            endpointSetsSampleRate = endpointSetsSampleRate,
+            endpointSetsSampleRate = dataEndpointIndex in sampleRateControlEndpoints,
         )
     }
 }

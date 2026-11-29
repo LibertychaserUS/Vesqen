@@ -64,6 +64,7 @@ data class TakeoverMarker(
     val mutedBefore: Boolean?,
     val controlInterface: Int? = null,
     val volumeUnitId: Int? = null,
+    val configurationValue: Int? = null,
 )
 
 abstract class TakeoverMarkerStore {
@@ -108,12 +109,14 @@ abstract class TakeoverMarkerStore {
      * kept after an incomplete interface release, or one for another connected device, keeps blocking.
      */
     @Synchronized
-    fun acquire(device: UsbDeviceIdentity, controlInterface: Int? = null): TakeoverMarker? {
+    fun acquire(device: UsbDeviceIdentity, controlInterface: Int? = null, configurationValue: Int? = null): TakeoverMarker? {
         if (held) return null
         val left = if (hasPendingRecovery()) read() else null
         if (left != null && (wroteHere || left.device != device)) return null
         if (left?.controlInterface != null && controlInterface != null && left.controlInterface != controlInterface) return null
-        val marker = left ?: TakeoverMarker(device, null, null, controlInterface)
+        if (left?.configurationValue != null && left.configurationValue != configurationValue) return null
+        val marker = left?.copy(controlInterface = left.controlInterface ?: controlInterface, configurationValue = configurationValue)
+            ?: TakeoverMarker(device, null, null, controlInterface, configurationValue = configurationValue)
         if (!write(marker)) return null
         held = true
         wroteHere = true

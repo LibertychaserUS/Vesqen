@@ -16,6 +16,7 @@ import io.github.sumirenokai.vesqen.usb.session.DirectUsbFailure.Reason
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -157,6 +158,43 @@ class DirectUsbSessionTest {
     }
 
     @Test
+    fun `recovery identifies the saved configuration even when interface numbers repeat`() {
+        val inactive = JBL.copy(streamingInterfaces = JBL.streamingInterfaces.map { it.copy(interfaceNumber = 6) })
+        val marker = TakeoverMarker(
+            UsbDeviceIdentity(1003, 0x0ecb, 0x2107), -1280, false, JBL.controlInterface, configurationValue = 2,
+        )
+        markers.persisted = marker
+        link.configurationValue = 2
+        assertNull(recover(listOf(JBL), legacyFunctions = listOf(inactive, JBL)).firstFailure)
+        assertEquals(listOf("claim 1", "claim 2"), events.filter { it.startsWith("claim ") })
+        assertNull(markers.persisted)
+    }
+
+    @Test
+    fun `recovery preserves wrong configuration and ambiguous legacy markers without claiming`() {
+        val marker = TakeoverMarker(
+            UsbDeviceIdentity(1003, 0x0ecb, 0x2107), -1280, false, JBL.controlInterface, configurationValue = 2,
+        )
+        link.configurationValue = 1
+        val inactive = JBL.copy(streamingInterfaces = JBL.streamingInterfaces.map { it.copy(interfaceNumber = 6) })
+        for (saved in listOf(marker, marker.copy(configurationValue = null))) {
+            markers.persisted = saved
+            assertNotNull(recover(listOf(JBL), legacyFunctions = listOf(JBL, inactive)).firstFailure)
+            assertFalse(events.any { it.startsWith("claim ") })
+            assertEquals(saved, markers.persisted)
+        }
+    }
+
+    @Test
+    fun `a configuration change after inspection refuses takeover before claiming`() {
+        link.configurationActive = false
+        val takeover = takeOver() as DirectUsbSession.Takeover.Failed
+        assertEquals(Reason.USB_TRANSFER_FAILED, takeover.failure.reason)
+        assertFalse(events.any { it.startsWith("claim ") })
+        assertNull(markers.persisted)
+    }
+
+    @Test
     fun `an unsuccessful alternate reset preserves the recovery record`() {
         val marker = TakeoverMarker(UsbDeviceIdentity(1003, 0x0ecb, 0x2107), null, null)
         markers.persisted = marker
@@ -177,8 +215,8 @@ class DirectUsbSessionTest {
         assertTrue(CleanupStep("volume restored", false, Reason.VOLUME_CONTROL_FAILED) in record.steps)
     }
 
-    private fun recover(functions: List<UacFunction> = listOf(JBL)) =
-        UsbTakeoverRecovery(UsbDeviceIdentity(1003, 0x0ecb, 0x2107), link, functions, markers).recover()
+    private fun recover(functions: List<UacFunction> = listOf(JBL), legacyFunctions: List<UacFunction> = functions) =
+        UsbTakeoverRecovery(UsbDeviceIdentity(1003, 0x0ecb, 0x2107), link, functions, markers, legacyFunctions).recover()
 
     @Test
     fun `an unavailable USB manager cannot silently stop monitoring an active stream`() {
@@ -1171,6 +1209,9 @@ class DirectUsbSessionTest {
             }
         @Volatile override var connected = true
         override val fileDescriptor = 42
+        override var configurationValue: Int? = null
+        var configurationActive = true
+        override fun isConfigurationActive() = configurationActive
 
         override fun claim(interfaceNumber: Int): Boolean {
             events += "claim $interfaceNumber"

@@ -53,12 +53,25 @@ class UacDescriptorParserTest {
     }
 
     @Test
+    fun `only the data endpoint supplies UAC1 sample rate control`() {
+        fun playback(data: Int, feedback: Int) = parsed(uac1Device(data, feedback)).functions.single()
+            .streamingInterfaces.flatMap { it.alternateSettings }.single { it.isPlayback }
+        val controllable = playback(data = 1, feedback = 0)
+        val fixed = playback(data = 0, feedback = 1)
+
+        assertTrue(controllable.endpointSetsSampleRate)
+        assertTrue(controllable.streamingBlockers.isEmpty())
+        assertFalse(fixed.endpointSetsSampleRate)
+        assertEquals(setOf(UacStreamingBlocker.NO_SAMPLE_RATE_CONTROL), fixed.streamingBlockers)
+    }
+
+    @Test
     fun `uac1 can describe a continuous rate range`() {
         val alt = onlyPlayback(
             device(0x0110) + configuration() + uac1Control() +
                 interfaceOf(1, 1, SUBCLASS_STREAMING) + uac1General(link = 1) +
                 classInterface(2, 1, 2, 2, 16, 0, *le24(8_000), *le24(96_000)) +
-                endpoint(0x01, ISO_ADAPTIVE, 192, 1),
+                endpoint(0x01, ISO_ADAPTIVE, 192, 1) + classEndpoint(1, 0, 0, 0),
         )
 
         assertEquals(SampleRates.Continuous(8_000, 96_000), alt.format!!.sampleRates)
@@ -916,7 +929,7 @@ class UacDescriptorParserTest {
         classInterface(8, 7, *le16(1), 2, 1, 2, 2, *le32(3), 0, *le16(0), 0) +
         classInterface(9, 8, *le16(1), 2, 1, 2, 2, *le32(3), 0, 0, 0)
 
-    private fun uac1Device() = device(0x0110) + configuration() +
+    private fun uac1Device(dataRateControl: Int = 1, feedbackRateControl: Int? = null) = device(0x0110) + configuration() +
         interfaceOf(0, 0, SUBCLASS_CONTROL) + uac1Header(1, 2) +
         classInterface(2, 1, *le16(0x0101), 0, 2, 3, 0, 0, 0) +
         classInterface(6, 2, 1, 1, 0b11, 0b10, 0b00, 0) +
@@ -927,8 +940,9 @@ class UacDescriptorParserTest {
         interfaceOf(1, 1, SUBCLASS_STREAMING) + uac1General(1) +
         uac1Format(rates = intArrayOf(44_100, 48_000)) +
         endpoint(0x01, ISO_ASYNC, 192, 1, refresh = 0, synchAddress = 0x81) +
-        classEndpoint(0b1, 0, 0, 0) +
+        classEndpoint(dataRateControl, 0, 0, 0) +
         endpoint(0x81, ISO_FEEDBACK, 3, 1, refresh = 5, synchAddress = 0) +
+        (feedbackRateControl?.let { classEndpoint(it, 0, 0, 0) } ?: byteArrayOf()) +
         interfaceOf(2, 0, SUBCLASS_STREAMING) +
         interfaceOf(2, 1, SUBCLASS_STREAMING) + uac1General(5) + uac1Format(channels = 1) +
         endpoint(0x82, 0x0D, 96, 1)

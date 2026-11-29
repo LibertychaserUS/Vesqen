@@ -11,6 +11,7 @@ class UsbTakeoverRecovery(
     private val link: UsbLink,
     private val functions: List<UacFunction>,
     private val markers: TakeoverMarkerStore,
+    private val legacyFunctions: List<UacFunction> = functions,
 ) {
     fun recover(): CleanupRecord {
         val steps = mutableListOf<CleanupStep>()
@@ -20,11 +21,18 @@ class UsbTakeoverRecovery(
             return CleanupRecord(listOf(CleanupStep("recovery ownership", false)))
         }
         val claimed = mutableListOf<Int>()
-        val function = functions.singleOrNull {
-            (it.version == UacVersion.UAC1 || it.version == UacVersion.UAC2) && it.streamingInterfaces.isNotEmpty() &&
-                (marker.controlInterface == null || it.controlInterface == marker.controlInterface)
+        fun matches(function: UacFunction): Boolean =
+            (function.version == UacVersion.UAC1 || function.version == UacVersion.UAC2) &&
+                function.streamingInterfaces.isNotEmpty() &&
+                (marker.controlInterface == null || function.controlInterface == marker.controlInterface)
+
+        val configurationMatches = if (marker.configurationValue != null) {
+            marker.configurationValue == link.configurationValue
+        } else {
+            // An older marker can recover only an unambiguous function across configurations.
+            legacyFunctions.count(::matches) == 1
         }
-        // Older records did not name the function. Never force-claim an unrelated audio function.
+        val function = functions.singleOrNull(::matches)?.takeIf { configurationMatches && attempt(link::isConfigurationActive) }
         var complete = function != null
         var settingsRestored = marker.volumeBefore == null
         try {

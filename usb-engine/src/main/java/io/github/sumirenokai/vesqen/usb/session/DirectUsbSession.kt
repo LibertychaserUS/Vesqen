@@ -378,11 +378,12 @@ class DirectUsbSession(
 
     private fun claimAndStart(plan: StreamingPlan, startVolume: Int, fixedVolumeConfirmed: Boolean): Takeover {
         if (detached) return failed(Reason.DEVICE_DISCONNECTED, "the device was detached")
+        if (!link.isConfigurationActive()) return failed(Reason.USB_TRANSFER_FAILED, "the inspected USB configuration is no longer active")
         val volume = function.playbackVolume(plan)
         if (volume == UsbPlaybackVolume.Unsupported || (volume == UsbPlaybackVolume.Fixed && !fixedVolumeConfirmed)) {
             return failed(Reason.VOLUME_CONTROL_FAILED, "no supported or confirmed volume path")
         }
-        val taken = markers.acquire(device, function.controlInterface)
+        val taken = markers.acquire(device, function.controlInterface, link.configurationValue)
             ?: return failed(Reason.USB_TRANSFER_FAILED, "the takeover marker is unavailable or awaiting recovery")
         markerWritten = true
         restorePending = taken.volumeBefore != null
@@ -413,7 +414,7 @@ class DirectUsbSession(
         // the device still has the level that process set.
         val volumeBefore = taken.volumeBefore ?: volumeNow
         val mutedBefore = if (taken.volumeBefore != null) taken.mutedBefore else client.mute(unit.id, controlInterface)
-        if (!markers.write(TakeoverMarker(device, volumeBefore, mutedBefore, controlInterface, unit.id))) {
+        if (!markers.write(taken.copy(volumeBefore = volumeBefore, mutedBefore = mutedBefore, controlInterface = controlInterface, volumeUnitId = unit.id))) {
             return failed(Reason.USB_TRANSFER_FAILED, "the original hardware volume could not be saved")
         }
         restorePending = true

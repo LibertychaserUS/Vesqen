@@ -1,5 +1,6 @@
 package io.github.sumirenokai.vesqen.usb.chain
 
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -28,6 +29,7 @@ internal class ChainUsb(
     private val device: UsbDevice,
     private val usbManager: UsbManager,
     firstConnection: UsbDeviceConnection,
+    private val configuration: UsbConfiguration,
     private val function: UacFunction,
     private val plan: StreamingPlan,
     private val startVolume: Int,
@@ -85,7 +87,7 @@ internal class ChainUsb(
         lateinit var next: DirectUsbSession
         next = DirectUsbSession(
             device = UsbDeviceIdentity(device.deviceId, device.vendorId, device.productId),
-            link = AndroidUsbLink(device, link),
+            link = AndroidUsbLink(device, link, configuration),
             function = function,
             markers = markers,
             control = control,

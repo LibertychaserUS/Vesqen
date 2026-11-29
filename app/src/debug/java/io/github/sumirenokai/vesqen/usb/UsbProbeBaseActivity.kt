@@ -6,10 +6,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
-import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -26,6 +26,7 @@ import io.github.sumirenokai.vesqen.usb.descriptor.UacParseResult
 import io.github.sumirenokai.vesqen.usb.engine.StreamPreflight
 import io.github.sumirenokai.vesqen.usb.engine.UsbStreamEngine
 import io.github.sumirenokai.vesqen.usb.plan.StreamingPlan
+import io.github.sumirenokai.vesqen.usb.session.activeUsbConfiguration
 import java.io.File
 
 /** What the M7-2 probes share: finding the device, asking for permission, planning and reporting. */
@@ -91,13 +92,17 @@ abstract class UsbProbeBaseActivity : Activity() {
     }
 
     /** Reports why when there is no plan. */
-    protected fun planFor(connection: UsbDeviceConnection, bits: Int): Pair<UacFunction, StreamingPlan>? {
+    protected fun planFor(device: UsbDevice, connection: UsbDeviceConnection, bits: Int): Triple<UsbConfiguration, UacFunction, StreamingPlan>? {
         val raw = connection.rawDescriptors ?: return null.also { report("No descriptors") }
         val parsed = UacDescriptorParser.parse(raw)
         if (parsed !is UacParseResult.Parsed) return null.also { report("Descriptors refused: $parsed") }
+        val configuration = device.activeUsbConfiguration(connection)
+            ?: return null.also { report("Could not identify the active USB configuration") }
+        val active = parsed.topology.forConfiguration(configuration.id)
+            ?: return null.also { report("Active USB configuration missing from descriptors") }
         val speed = UsbStreamEngine.busSpeed(connection.fileDescriptor)
-        return when (val preflight = StreamPreflight.run(parsed.topology, speed, SAMPLE_RATE_HZ, bits)) {
-            is StreamPreflight.Ready -> (preflight.function to preflight.plan).also {
+        return when (val preflight = StreamPreflight.run(active, speed, SAMPLE_RATE_HZ, bits)) {
+            is StreamPreflight.Ready -> Triple(configuration, preflight.function, preflight.plan).also {
                 report("Bus speed: ${preflight.speed}")
                 report("Plan: ${preflight.plan}")
             }
@@ -125,9 +130,6 @@ abstract class UsbProbeBaseActivity : Activity() {
     }
 
     protected fun UsbDevice.identity() = "%04x-%04x".format(vendorId, productId)
-
-    protected fun UsbDevice.interfaceWith(number: Int, alternate: Int): UsbInterface? =
-        (0 until interfaceCount).map(::getInterface).firstOrNull { it.id == number && it.alternateSetting == alternate }
 
     private fun UsbDevice.isAudio() = deviceClass == UsbConstants.USB_CLASS_AUDIO ||
         (0 until interfaceCount).any { getInterface(it).interfaceClass == UsbConstants.USB_CLASS_AUDIO }

@@ -2856,6 +2856,22 @@ class UsbOutputCoordinatorTest {
         assertTrue(context.getSharedPreferences("direct_usb_takeover", Context.MODE_PRIVATE).all.isEmpty())
     }
 
+    @Test
+    fun `a marker is read back with its saved USB configuration`() {
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678)
+        val device = context.getSystemService(UsbManager::class.java).deviceList.values.single()
+        val identity = UsbDeviceIdentity(device.deviceId, device.vendorId, device.productId)
+        val original = TakeoverMarker(identity, -2560, true, controlInterface = 1, configurationValue = 7)
+        assertTrue(PreferencesTakeoverMarkerStore(context).write(original))
+
+        val restarted = PreferencesTakeoverMarkerStore(context)
+        assertEquals(original, restarted.recoveryRecord())
+        assertNull(restarted.acquire(identity, controlInterface = 1, configurationValue = 2))
+        assertEquals(original, restarted.recoveryRecord())
+        assertEquals(original, restarted.acquire(identity, controlInterface = 1, configurationValue = 7))
+        assertTrue(restarted.finish(allReleased = true))
+    }
+
     private class FakeDirectRoute : DirectUsbRoute {
         val calls = mutableListOf<String>()
         var inspection: DirectUsbInspection = DirectUsbInspection.Ready("JBL Flip 7", PLAN_48K_24)

@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -43,6 +44,7 @@ import io.github.sumirenokai.vesqen.usb.session.TakeoverMarkerStore
 import io.github.sumirenokai.vesqen.usb.session.CleanupRecord
 import io.github.sumirenokai.vesqen.usb.session.UsbTakeoverRecovery
 import io.github.sumirenokai.vesqen.usb.session.UsbPlaybackVolume
+import io.github.sumirenokai.vesqen.usb.session.activeUsbConfiguration
 import io.github.sumirenokai.vesqen.usb.session.playbackVolume
 import io.github.sumirenokai.vesqen.usb.session.UsbDeviceIdentity
 import java.util.concurrent.Executors
@@ -330,7 +332,7 @@ internal class AndroidDirectUsbRoute(
     private val main = Handler(Looper.getMainLooper())
 
     private class Prepared(
-        val device: UsbDevice, val connection: UsbDeviceConnection, val function: UacFunction,
+        val device: UsbDevice, val connection: UsbDeviceConnection, val configuration: UsbConfiguration, val function: UacFunction,
         @Volatile var plan: StreamingPlan, val speed: UsbBusSpeed, val source: SourcePcmFormat,
     )
 
@@ -483,8 +485,8 @@ internal class AndroidDirectUsbRoute(
         }
         val connection = usbManager.openDevice(device)
             ?: return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.open_failed")
-        val parsed = try {
-            connection.rawDescriptors?.let(UacDescriptorParser::parse)
+        val (parsed, configuration) = try {
+            connection.rawDescriptors?.let(UacDescriptorParser::parse) to device.activeUsbConfiguration(connection)
         } catch (_: SecurityException) {
             connection.close()
             return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.permission_required")
@@ -492,11 +494,16 @@ internal class AndroidDirectUsbRoute(
             connection.close()
             return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed")
         }
-        if (parsed !is UacParseResult.Parsed) {
+        val topology = (parsed as? UacParseResult.Parsed)?.topology
+        val active = configuration?.let { topology?.forConfiguration(it.id) }
+        if (topology == null || configuration == null || active == null) {
             connection.close()
             return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.descriptors_refused")
         }
-        val record = UsbTakeoverRecovery(marker.device, AndroidUsbLink(device, connection), parsed.topology.functions, markers).recover()
+        val record = UsbTakeoverRecovery(
+            marker.device, AndroidUsbLink(device, connection, configuration), active.functions, markers,
+            legacyFunctions = topology.functions,
+        ).recover()
         return record.toRecoveryResult()
     }
 
@@ -526,16 +533,18 @@ internal class AndroidDirectUsbRoute(
     }
 
     private fun inspectConnection(source: SourcePcmFormat, device: UsbDevice, name: String, connection: UsbDeviceConnection): DirectUsbInspection {
-        val parsed = connection.rawDescriptors?.let(UacDescriptorParser::parse)
-        if (parsed !is UacParseResult.Parsed) {
-            return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
-        }
+        val parsed = connection.rawDescriptors?.let(UacDescriptorParser::parse) as? UacParseResult.Parsed
+            ?: return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
+        val configuration = device.activeUsbConfiguration(connection)
+            ?: return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
+        val active = parsed.topology.forConfiguration(configuration.id)
+            ?: return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
         val speed = UsbStreamEngine.busSpeed(connection.fileDescriptor)
         val refusals = mutableListOf<StreamingRefusal>()
         // The deepest depth the device offers at this rate: tracks of other depths then share the
         // DAC's setting, 16-bit samples gaining zeros below them (#65).
         for (bits in WIRE_DEPTHS.filter { it >= source.bitDepth }) {
-            when (val preflight = StreamPreflight.run(parsed.topology, speed, source.sampleRateHz, bits)) {
+            when (val preflight = StreamPreflight.run(active, speed, source.sampleRateHz, bits)) {
                 is StreamPreflight.Ready -> {
                     // The settings the own output streams through are stereo, so a known mono or
                     // multichannel source is refused here, before anything is claimed (#295).
@@ -553,7 +562,7 @@ internal class AndroidDirectUsbRoute(
                         UsbPlaybackVolume.Fixed -> identity.takeUnless(volumeMemory::fixedVolumeConfirmed)
                         is UsbPlaybackVolume.Master -> null
                     }
-                    prepared = Prepared(device, connection, preflight.function, preflight.plan, preflight.speed, source)
+                    prepared = Prepared(device, connection, configuration, preflight.function, preflight.plan, preflight.speed, source)
                     return DirectUsbInspection.Ready(name, preflight.plan, needsConsent)
                 }
                 StreamPreflight.NoPlaybackFunction ->
@@ -563,7 +572,7 @@ internal class AndroidDirectUsbRoute(
                 is StreamPreflight.Refused -> refusals += preflight.reason
             }
         }
-        return directRefusal(parsed.topology, refusals, source).copy(deviceName = name)
+        return directRefusal(active, refusals, source).copy(deviceName = name)
     }
 
     override fun requestPermission(forRecovery: Boolean, onResult: (granted: Boolean) -> Unit) {
@@ -620,7 +629,7 @@ internal class AndroidDirectUsbRoute(
         next = DirectUsbSession(
             device = identity,
             link = AndroidUsbLink(
-                target.device, target.connection,
+                target.device, target.connection, target.configuration,
                 permission = { usbManager.hasPermission(target.device) },
                 connectionPresent = { usbManager.deviceList.values.any { it.deviceId == target.device.deviceId } },
             ),
@@ -833,6 +842,7 @@ internal class PreferencesTakeoverMarkerStore(context: Context) : TakeoverMarker
             mutedBefore = if (preferences.contains(MUTED_BEFORE)) preferences.getBoolean(MUTED_BEFORE, false) else null,
             controlInterface = if (preferences.contains(CONTROL_INTERFACE)) preferences.getInt(CONTROL_INTERFACE, -1) else null,
             volumeUnitId = if (preferences.contains(VOLUME_UNIT_ID)) preferences.getInt(VOLUME_UNIT_ID, -1) else null,
+            configurationValue = if (preferences.contains(CONFIGURATION_VALUE)) preferences.getInt(CONFIGURATION_VALUE, -1) else null,
         )
     }
 
@@ -844,6 +854,7 @@ internal class PreferencesTakeoverMarkerStore(context: Context) : TakeoverMarker
         marker.mutedBefore?.let { putBoolean(MUTED_BEFORE, it) } ?: remove(MUTED_BEFORE)
         marker.controlInterface?.let { putInt(CONTROL_INTERFACE, it) } ?: remove(CONTROL_INTERFACE)
         marker.volumeUnitId?.let { putInt(VOLUME_UNIT_ID, it) } ?: remove(VOLUME_UNIT_ID)
+        marker.configurationValue?.let { putInt(CONFIGURATION_VALUE, it) } ?: remove(CONFIGURATION_VALUE)
     }.commit()
 
     override fun clear() = preferences.edit().clear().commit()
@@ -856,6 +867,7 @@ internal class PreferencesTakeoverMarkerStore(context: Context) : TakeoverMarker
         const val MUTED_BEFORE = "muted_before"
         const val CONTROL_INTERFACE = "control_interface"
         const val VOLUME_UNIT_ID = "volume_unit_id"
+        const val CONFIGURATION_VALUE = "configuration_value"
     }
 }
 
