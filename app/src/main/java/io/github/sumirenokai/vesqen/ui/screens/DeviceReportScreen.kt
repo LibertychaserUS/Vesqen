@@ -19,9 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -52,6 +50,7 @@ import io.github.sumirenokai.vesqen.reports.DeviceReportState
 import io.github.sumirenokai.vesqen.reports.DeviceReporter
 import io.github.sumirenokai.vesqen.ui.components.PaperCard
 import io.github.sumirenokai.vesqen.ui.components.PaperDivider
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.components.EqualButtons
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 
@@ -340,10 +339,7 @@ internal fun CrashPromptDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.crash_prompt_title)) },
         text = {
-            Text(
-                stringResource(R.string.crash_prompt_body),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
+            ScrollableDialogBody { Text(stringResource(R.string.crash_prompt_body)) }
         },
         confirmButton = {
             TextButton(

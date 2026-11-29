@@ -11,9 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +41,7 @@ import io.github.sumirenokai.vesqen.library.parseKeptArtistNames
 import io.github.sumirenokai.vesqen.ui.StorageScanFlow
 import io.github.sumirenokai.vesqen.ui.storageScanPermissionOffText
 import io.github.sumirenokai.vesqen.ui.components.PaperDivider
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 import io.github.sumirenokai.vesqen.ui.theme.rememberVesqenMotionPolicy
 
@@ -207,10 +206,7 @@ private fun ArtistSplitTextDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(VesqenSpacing.sm),
-            ) {
+            ScrollableDialogBody(verticalArrangement = Arrangement.spacedBy(VesqenSpacing.sm)) {
                 Text(body)
                 OutlinedTextField(
                     value = value,
