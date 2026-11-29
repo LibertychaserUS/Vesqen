@@ -4739,8 +4739,12 @@ class VesqenAppTest {
         }
         assertTitleGap("Brass Lantern", 6.dp)
 
+        // A single album has no Recently added shelf, so it opens from the All albums list. Where
+        // 200% text leaves the title about 36 dp tall, an old 48 dp album row already kept about
+        // 6 dp on each side (a Honor on Android 9), so the song row above is the check that tells
+        // the old rows from the new ones.
         composeRule.onNodeWithTag("vesqen.library.mode.albums").performClick()
-        composeRule.onNode(hasText("Copper Hours") and hasAnyAncestor(hasTestTag("vesqen.library.shelf"))).performClick()
+        composeRule.onNodeWithText("Copper Hours").performClick()
         composeRule.onNodeWithTag("vesqen.library.album.title").assertTextEquals("Copper Hours")
         assertTitleGap("Brass Lantern", 6.dp)
     }
