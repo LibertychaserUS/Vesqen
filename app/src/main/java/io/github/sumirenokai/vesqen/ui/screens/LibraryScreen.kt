@@ -109,6 +109,7 @@ import kotlinx.coroutines.withContext
 import io.github.sumirenokai.vesqen.library.LibraryTitleIndex
 import io.github.sumirenokai.vesqen.library.libraryTitleKeys
 import io.github.sumirenokai.vesqen.ui.components.ConfirmDestructiveDialog
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.components.LibraryAlphabetIndex
 import io.github.sumirenokai.vesqen.ui.components.LibraryTrackList
 import io.github.sumirenokai.vesqen.ui.components.SheetWithoutNavigationBand
@@ -1552,14 +1553,11 @@ private fun PlaylistEditDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.edit_playlist)) },
-        text = { PlaylistNameField(name, taken) { name = it } },
-        confirmButton = {
-            TextButton(onClick = { onRename(name) }, enabled = name.isNotBlank() && !taken, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            Row {
+        text = {
+            ScrollableDialogBody(verticalArrangement = Arrangement.spacedBy(VesqenSpacing.xs)) {
+                PlaylistNameField(name, taken) { name = it }
+                // #416 L-6: Delete playlist sits under the name, so the button row keeps Cancel and
+                // Save on one line; with three buttons it wrapped at 1.0 text and left Save alone.
                 TextButton(
                     onClick = { confirmingDelete = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -1569,9 +1567,23 @@ private fun PlaylistEditDialog(
                     Spacer(Modifier.width(VesqenSpacing.xxs))
                     Text(stringResource(R.string.delete_playlist))
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cancel)) }
             }
         },
+        confirmButton = {
+            TextButton(
+                onClick = { onRename(name) },
+                enabled = name.isNotBlank() && !taken,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.library.playlist.save"),
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.library.playlist.cancel")) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+        modifier = Modifier.testTag("vesqen.library.playlist.edit-dialog"),
     )
 }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -217,6 +218,13 @@ private fun ArtistSplitTextDialog(
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth().testTag("$tag.input"),
                 )
+                // #416 L-6: Restore defaults acts on the field, so it sits under it in ink. Three
+                // buttons in the button row wrapped at 1.0 text and left Save alone above Cancel.
+                TextButton(
+                    onClick = { value = defaults },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.restore"),
+                ) { Text(stringResource(R.string.settings_artist_split_restore)) }
             }
         },
         confirmButton = {
@@ -228,16 +236,10 @@ private fun ArtistSplitTextDialog(
                 modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.save"),
             ) { Text(stringResource(R.string.save)) }
         },
-        // Two buttons in this slot become two items of the dialog's wrapping button row, as in the
-        // support question, so large text moves a button to its own line.
         dismissButton = {
             TextButton(
-                onClick = { value = defaults },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.restore"),
-            ) { Text(stringResource(R.string.settings_artist_split_restore)) }
-            TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.cancel"),
             ) { Text(stringResource(R.string.cancel)) }
         },
     )

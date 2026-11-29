@@ -16,6 +16,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -88,6 +89,31 @@ class ChainCustomizerTest {
     }
 
     private fun node(tag: String): SemanticsNodeInteraction = composeRule.onNodeWithTag(tag)
+
+    /** #416 L-6: Reset dashboard? asks like the other destructive confirmations, through the shared dialog. */
+    @Test
+    fun resettingTheDashboardAsksThroughTheDestructiveConfirmation() {
+        var resets = 0
+        composeRule.setContent {
+            VesqenTheme {
+                ChainCustomizerSheet(
+                    preferences = ChainDashboardPreferences().normalized(),
+                    onPreferencesChanged = {},
+                    onReset = { resets++ },
+                    onDismiss = {},
+                )
+            }
+        }
+        node("vesqen.chain.customizer.metrics").performScrollToNode(hasTestTag("vesqen.chain.reset"))
+        node("vesqen.chain.reset").performClick()
+        node("vesqen.chain.reset-confirm").assertIsDisplayed()
+        node("vesqen.chain.reset-confirm.cancel").performClick()
+        composeRule.runOnIdle { assertEquals(0, resets) }
+        node("vesqen.chain.reset").performClick()
+        node("vesqen.chain.reset-confirm.confirm").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.runOnIdle { assertEquals(1, resets) }
+        composeRule.onAllNodesWithTag("vesqen.chain.reset-confirm").assertCountEquals(0)
+    }
 
     private fun select(id: TelemetryMetricId) = node("vesqen.chain.customizer.select.${id.value}")
 

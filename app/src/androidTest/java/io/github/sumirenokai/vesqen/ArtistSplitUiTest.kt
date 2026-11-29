@@ -21,6 +21,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -30,11 +31,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sumirenokai.vesqen.library.ArtistSplitSettings
 import io.github.sumirenokai.vesqen.library.AudioTrack
@@ -190,11 +193,34 @@ class ArtistSplitUiTest {
         compose.onNodeWithTag("vesqen.settings.artist-kept-names").performClick()
         val minimum = with(compose.density) { 48.dp.toPx() }
         listOf("save", "restore").forEach { button ->
-            val bounds = compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.$button").assertIsDisplayed()
+            // Restore defaults sits under the field, in the body that scrolls (#416 L-6).
+            val bounds = compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.$button").performScrollTo().assertIsDisplayed()
                 .fetchSemanticsNode().boundsInRoot
             assertTrue("$button is at least 48 dp tall", bounds.height >= minimum - 1f)
         }
         compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.input").assertIsDisplayed()
+    }
+
+    /**
+     * #416 L-6: Save, Restore defaults and Cancel did not fit one line at default text, so Save sat
+     * alone above the other two. Restore defaults now sits under the field.
+     */
+    @Test
+    fun aListDialogKeepsCancelAndSaveOnOneLineWithRestoreUnderTheField() {
+        compose.setContent {
+            VesqenTheme { ArtistSplitListDialog(ArtistSplitList.SEPARATORS, ArtistSplitSettings(), {}, onDismiss = {}) }
+        }
+        val tag = "vesqen.settings.artist-separators.dialog"
+        fun bounds(part: String) = compose.onNodeWithTag("$tag.$part").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val save = bounds("save")
+        val cancel = bounds("cancel")
+        val restore = bounds("restore")
+        val input = bounds("input")
+        assertEquals("Cancel and Save share a line", save.top.value, cancel.top.value, 1f)
+        assertTrue("Cancel comes before Save", cancel.right <= save.left)
+        assertTrue("Restore defaults sits under the field", restore.top >= input.bottom)
+        assertTrue("Restore defaults sits above the buttons", restore.bottom <= save.top)
+        assertTrue("Restore defaults keeps a 48 dp target", restore.height >= 48.dp - 0.5.dp)
     }
 
     @Test

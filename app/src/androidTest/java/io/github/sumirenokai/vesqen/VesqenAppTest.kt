@@ -982,6 +982,37 @@ class VesqenAppTest {
         composeRule.runOnIdle { assertEquals(7L, deletedId) }
     }
 
+    /**
+     * #416 L-6: Delete playlist, Cancel and Save did not fit one line at default text, so Save sat
+     * alone above the other two. Delete playlist now sits under the name and still asks first.
+     */
+    @Test
+    fun edit_playlist_keeps_cancel_and_save_on_one_line_with_delete_under_the_name() {
+        render(
+            state = VesqenUiState(
+                library = LibraryUiState(
+                    musicAccess = MusicAccess.GRANTED,
+                    tracks = sampleTracks,
+                    playlists = listOf(LibraryPlaylist(7, "Night", listOf(1L, 2L), 0, 0)),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("vesqen.library.mode.playlists").performScrollTo().performClick()
+        composeRule.onNodeWithText("Night").performClick()
+        composeRule.onNodeWithContentDescription(context.getString(R.string.edit_playlist)).performClick()
+        composeRule.onNodeWithTag("vesqen.library.playlist.edit-dialog").assertIsDisplayed()
+        fun bounds(tag: String) = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val save = bounds("vesqen.library.playlist.save")
+        val cancel = bounds("vesqen.library.playlist.cancel")
+        val delete = bounds("vesqen.library.playlist.delete")
+        assertEquals("Cancel and Save share a line", save.top.value, cancel.top.value, 1f)
+        assertTrue("Cancel comes before Save", cancel.right <= save.left)
+        assertTrue("Delete playlist sits above the buttons", delete.bottom <= save.top)
+        assertClickablesAtLeast48Dp("Edit playlist dialog")
+        composeRule.onNodeWithTag("vesqen.library.playlist.delete").performClick()
+        composeRule.onNodeWithTag("vesqen.library.playlist.delete-confirm").assertIsDisplayed()
+    }
+
     @Test
     fun catalog_mutation_failure_keeps_existing_library_rows_visible() {
         render(
