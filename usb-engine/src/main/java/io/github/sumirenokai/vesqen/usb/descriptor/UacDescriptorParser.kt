@@ -359,7 +359,8 @@ private class AltBuilder(private val alternate: Int, protocol: Int) {
     private var kind: UacPcmKind? = null
     private var general: Pair<Int, Int>? = null
     private var format: UacFormat? = null
-    private val sampleRateControlEndpoints = mutableSetOf<Int>()
+    private val sampleRateControlEndpoints = mutableMapOf<Int, Boolean>()
+    private var leadingSampleRateControl: Boolean? = null
 
     fun readInterface(d: Descriptor) {
         when (version) {
@@ -465,13 +466,9 @@ private class AltBuilder(private val alternate: Int, protocol: Int) {
     fun readClassEndpoint(d: Descriptor) {
         if (d.u8(2) != EP_GENERAL || version != UacVersion.UAC1) return
         d.requireLength(7, "UAC1 endpoint general")
-        val endpointIndex = endpoints.lastIndex
-        if (endpointIndex < 0) return
-        if (d.u8(3) and 0b1 != 0) {
-            sampleRateControlEndpoints += endpointIndex
-        } else {
-            sampleRateControlEndpoints -= endpointIndex
-        }
+        val supportsRateControl = d.u8(3) and 0b1 != 0
+        if (endpoints.isEmpty()) leadingSampleRateControl = supportsRateControl
+        else sampleRateControlEndpoints[endpoints.lastIndex] = supportsRateControl
     }
 
     fun build(): UacAltSetting {
@@ -479,6 +476,13 @@ private class AltBuilder(private val alternate: Int, protocol: Int) {
             endpoint.usage == UacEndpointUsage.FEEDBACK || endpoints.any { it.names(endpoint) }
         }
         val dataEndpointIndex = endpoints.indexOfFirst { !isFeedback(it) }
+        val feedbackEndpointIndex = endpoints.indexOfFirst(isFeedback)
+        // Some UAC1 devices place the data endpoint's descriptor after the feedback endpoint or
+        // before the standard endpoints. Use those placements only if the data endpoint has none.
+        val setsSampleRate = sampleRateControlEndpoints[dataEndpointIndex]
+            ?: sampleRateControlEndpoints[feedbackEndpointIndex]
+            ?: leadingSampleRateControl
+            ?: false
         return UacAltSetting(
             version = version,
             alternateSetting = alternate,
@@ -490,8 +494,8 @@ private class AltBuilder(private val alternate: Int, protocol: Int) {
                 parsed.copy(kind = kind, isTypeI = parsed.isTypeI && formatType == FORMAT_TYPE_I, channels = channels)
             },
             dataEndpoint = endpoints.getOrNull(dataEndpointIndex),
-            feedbackEndpoint = endpoints.firstOrNull(isFeedback),
-            endpointSetsSampleRate = dataEndpointIndex in sampleRateControlEndpoints,
+            feedbackEndpoint = endpoints.getOrNull(feedbackEndpointIndex),
+            endpointSetsSampleRate = dataEndpointIndex >= 0 && setsSampleRate,
         )
     }
 }
