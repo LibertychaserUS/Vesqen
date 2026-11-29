@@ -1053,6 +1053,23 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `strict official playback resumes when both renderer calls precede the focus callbacks`() {
+        val output = reachActive()
+
+        output.pause()
+        output.play()
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        idle()
+        assertStatus(UsbOutputPhase.ACTIVE, "strict_usb.active")
+        assertTrue(output.write(pcm(), 1, 0))
+    }
+
+    @Test
     fun `pausing closes the gate and revokes active until the output plays again`() {
         val output = reachActive()
 

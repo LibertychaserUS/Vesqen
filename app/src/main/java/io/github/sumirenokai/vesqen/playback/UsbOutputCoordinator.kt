@@ -524,9 +524,9 @@ internal class UsbOutputCoordinator(
         focusSuppressed = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
         reconcileInterruption()
         if (focusSuppressed) {
-            suspendActiveOfficialOutput()
+            suspendActiveOfficialOutput(keepRouteProbe = true)
         } else if (wasFocusSuppressed && stateRepository.snapshot().phase == UsbOutputPhase.APPLYING) {
-            // The renderer may already have requested play while the focus callback was pending.
+            // A renderer play request can precede either of the application focus callbacks.
             synchronized(lock) { currentAudioTrack }?.let { track ->
                 evaluateRoute(track)
                 scheduleRouteVerificationTimeout(track)
@@ -534,11 +534,11 @@ internal class UsbOutputCoordinator(
         }
     }
 
-    private fun suspendActiveOfficialOutput(): Boolean {
+    private fun suspendActiveOfficialOutput(keepRouteProbe: Boolean = false): Boolean {
         if (!stateRepository.snapshot().isOfficialMixerActive) return false
         // Application and renderer callbacks can race. Close the gate before revoking ACTIVE.
         val activeOutput = synchronized(lock) { currentAudioOutput }
-        if (activeOutput == null || runCatching(activeOutput::mute).isFailure) {
+        if (activeOutput == null || runCatching { activeOutput.mute(keepRouteProbe) }.isFailure) {
             failClosed(UsbOutputFailure.PLATFORM_ERROR, "strict_usb.output_mute_failed")
             return true
         }
@@ -2290,10 +2290,12 @@ internal class StrictGatedAudioOutput(
         }
     }
 
-    fun mute() {
+    fun mute(keepRouteProbe: Boolean = false) {
         synchronized(gateLock) {
             gated = true
-            routeProbeStarted = false
+            // Renderer pause already clears this marker. A later play may have restored it before
+            // the application receives transient focus loss, and gain must be able to verify it.
+            if (!keepRouteProbe) routeProbeStarted = false
             // Do not call AudioOutput.pause() from the application listener thread. Media3 owns
             // the delegate's playback-thread state; the coordinator pauses the player separately.
             delegateOutput.setVolume(0f)
