@@ -236,11 +236,9 @@ private class AiffSeekMap(
     override fun getSeekPoints(timeUs: Long): SeekMap.SeekPoints {
         val frame = Util.scaleLargeTimestamp(timeUs, sampleRate.toLong(), C.MICROS_PER_SECOND).coerceIn(0, frames - 1)
         val point = point(frame)
-        return if (point.timeUs >= timeUs || frame == frames - 1) {
-            SeekMap.SeekPoints(point)
-        } else {
-            SeekMap.SeekPoints(point, point(frame + 1))
-        }
+        // Media3 drops an entire raw PCM sample stamped before the requested seek time.
+        val first = if (point.timeUs < timeUs && frame < frames - 1) point(frame + 1) else point
+        return SeekMap.SeekPoints(first)
     }
 
     private fun point(frame: Long) = SeekPoint(timeUs(frame), dataStart + frame * bytesPerFrame)
