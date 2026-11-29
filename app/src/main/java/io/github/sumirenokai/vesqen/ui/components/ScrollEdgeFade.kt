@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -76,6 +78,8 @@ private fun Modifier.edgeFade(
 ): Modifier {
     val hairlineColor = LocalVesqenColors.current.hairline.takeIf { hairline }
     return this
+        // Tests read whether each hint shows; a hint is drawn exactly while something lies past its edge.
+        .semantics { this[ScrollEdgeHintsKey] = ScrollEdgeHints({ hiddenBefore() > 0 }, { hiddenAfter() > 0 }) }
         // An offscreen layer keeps DstIn to this content instead of punching through what is behind it.
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
@@ -90,6 +94,16 @@ private fun Modifier.edgeFade(
             edgeHint(if (flipped) before else after, atEnd = true, vertical, hairlineColor)
         }
 }
+
+/**
+ * The hints [scrollEdgeFade] draws, for tests: whether the edge where the scroll starts, and the one
+ * where it ends, shows a hint now. Each is read when asked, as ScrollAxisRange is, so it follows the
+ * scroll. Accessibility services do not read it; the scroll's own semantics already tell them there
+ * is more.
+ */
+internal class ScrollEdgeHints(val atStart: () -> Boolean, val atEnd: () -> Boolean)
+
+internal val ScrollEdgeHintsKey = SemanticsPropertyKey<ScrollEdgeHints>("ScrollEdgeHints")
 
 /** The fade at an edge: the full length while at least that much lies past it, then what is left. */
 internal fun scrollEdgeFadeLength(hiddenPx: Int, fadeLengthPx: Float): Float =
