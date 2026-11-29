@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -456,9 +457,17 @@ private fun SettingsTitle() {
     }
 }
 
-/** Header for pages opened from Settings: back arrow and a page title. */
+/**
+ * Header for pages opened from Settings: back arrow and a page title. [titleStyle] changes the size
+ * only; the privacy policy keeps its larger title in the same place as every other page (#416 L-13).
+ */
 @Composable
-internal fun SettingsDetailHeader(title: String, backTag: String, onBack: () -> Unit) {
+internal fun SettingsDetailHeader(
+    title: String,
+    backTag: String,
+    onBack: () -> Unit,
+    titleStyle: TextStyle = MaterialTheme.typography.headlineSmall.pageTitle(),
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -472,7 +481,7 @@ internal fun SettingsDetailHeader(title: String, backTag: String, onBack: () -> 
         Spacer(Modifier.width(VesqenSpacing.xs))
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineSmall.pageTitle(),
+            style = titleStyle,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },

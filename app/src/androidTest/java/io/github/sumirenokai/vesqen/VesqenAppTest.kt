@@ -1811,6 +1811,24 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.nav.settings").assertIsSelected()
     }
 
+    /**
+     * #416 L-13: the policy built its own header inside its 24 dp page margin, so the back arrow and
+     * title sat about 20 dp right of and below the About page it is opened from.
+     */
+    @Test
+    fun the_privacy_policy_header_sits_where_the_about_page_has_its_header() {
+        render(grantedState())
+        composeRule.onNodeWithTag("vesqen.nav.settings").performClick()
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.about"))
+        composeRule.onNodeWithTag("vesqen.settings.about").performClick()
+        val about = composeRule.onNodeWithTag("vesqen.about.back").assertIsDisplayed().getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag("vesqen.about").performScrollToNode(hasTestTag("vesqen.about.privacy"))
+        composeRule.onNodeWithTag("vesqen.about.privacy").performClick()
+        val policy = composeRule.onNodeWithTag("vesqen.privacy.back").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals("The back arrows line up", about.left.value, policy.left.value, .5f)
+        assertEquals("The back arrows share their height", about.top.value, policy.top.value, .5f)
+    }
+
     @Test
     fun settings_groups_output_proof_and_application_controls_in_reading_order() {
         render(grantedState())
