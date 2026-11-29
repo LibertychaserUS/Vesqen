@@ -61,9 +61,13 @@ class UsbStreamEngine private constructor(private var handle: Long) : UsbStream 
         data class LibraryUnavailable(val reason: String) : SpeedQuery
     }
 
+    // A native start, stop or destroy must never race another lifecycle call.
+    private val lifecycleLock = Any()
     private val lock = Any()
 
-    override fun start(): Boolean = synchronized(lock) { handle != 0L && nativeStart(handle) }
+    override fun start(): Boolean = synchronized(lifecycleLock) {
+        synchronized(lock) { handle != 0L && nativeStart(handle) }
+    }
 
     /**
      * Takes a direct buffer. Returns the bytes accepted: 0 while the ring is full or the last output's
@@ -119,9 +123,10 @@ class UsbStreamEngine private constructor(private var handle: Long) : UsbStream 
     /**
      * Cancels and reclaims every URB, waiting up to [timeoutMs], and frees the native side. False
      * means URBs are still in the kernel: nothing has been freed, the connection has to stay open,
-     * and the call can be repeated. The waiting happens outside the lock, so a writer never blocks on it.
+     * and the call can be repeated. The waiting only holds the lifecycle lock, so writes can continue
+     * to observe that the native stream has stopped accepting data.
      */
-    override fun destroy(timeoutMs: Int): Boolean {
+    override fun destroy(timeoutMs: Int): Boolean = synchronized(lifecycleLock) {
         val current = synchronized(lock) { handle }
         if (current == 0L) return true
         if (!nativeStop(current, timeoutMs)) return false
@@ -130,7 +135,7 @@ class UsbStreamEngine private constructor(private var handle: Long) : UsbStream 
             handle = 0L
             nativeDestroy(current)
         }
-        return true
+        true
     }
 
     companion object {

@@ -87,6 +87,16 @@ class OutputVerificationMatcherTest {
     }
 
     @Test
+    fun `a direct USB output cannot inherit an official mixer record even with the same formats`() {
+        val direct = status.copy(decisionCode = "direct_usb.active")
+        val context = requireNotNull(OutputVerificationContext(runtime, status))
+        val match = requireNotNull(OutputVerificationMatcher.match(context, listOf(record)))
+
+        assertNull(OutputVerificationContext(runtime, direct))
+        assertEquals(OutputDeclaration.BIT_PERFECT_ACTIVE, resolveOutputDeclaration(direct, match))
+    }
+
+    @Test
     fun `non-active output can never inherit a verification record`() {
         val applying = status.copy(phase = UsbOutputPhase.APPLYING)
 

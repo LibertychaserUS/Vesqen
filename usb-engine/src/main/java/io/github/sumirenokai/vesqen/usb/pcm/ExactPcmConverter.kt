@@ -37,6 +37,7 @@ class ExactPcmConverter(
     private val output = ByteArray(CHUNK_SAMPLES * Int.SIZE_BYTES)
 
     init {
+        require(channels > 0) { "A PCM frame needs at least one channel" }
         require(subslotBytes in 1..Int.SIZE_BYTES) { "Subslot of $subslotBytes bytes" }
         require(bitResolution in 1..subslotBytes * Byte.SIZE_BITS) { "$bitResolution bits in $subslotBytes bytes" }
         require(sourceBits in 1..bitResolution) { "A $sourceBits-bit source on a $bitResolution-bit wire" }

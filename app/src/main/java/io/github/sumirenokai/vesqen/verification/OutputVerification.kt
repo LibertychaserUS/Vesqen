@@ -3,7 +3,6 @@ package io.github.sumirenokai.vesqen.verification
 import io.github.sumirenokai.vesqen.playback.AudioFormatSummary
 import io.github.sumirenokai.vesqen.playback.OutputDeclaration
 import io.github.sumirenokai.vesqen.playback.UsbHardwareIdentity
-import io.github.sumirenokai.vesqen.playback.UsbOutputPhase
 import io.github.sumirenokai.vesqen.playback.UsbOutputStatus
 import java.util.Locale
 
@@ -144,7 +143,7 @@ object OutputVerificationMatcher {
 fun resolveOutputDeclaration(
     status: UsbOutputStatus,
     verification: OutputVerificationMatch?,
-): OutputDeclaration = if (status.phase == UsbOutputPhase.ACTIVE && verification != null) {
+): OutputDeclaration = if (status.isOfficialMixerActive && verification != null) {
     OutputDeclaration.BIT_PERFECT_VERIFIED
 } else {
     status.declaration
@@ -154,7 +153,8 @@ fun OutputVerificationContext(
     runtime: OutputVerificationRuntimeIdentity,
     status: UsbOutputStatus,
 ): OutputVerificationContext? {
-    if (status.phase != UsbOutputPhase.ACTIVE) return null
+    // Existing verification records describe the official mixer path.
+    if (!status.isOfficialMixerActive) return null
     return OutputVerificationContext(
         runtime = runtime,
         dac = status.hardwareIdentity ?: return null,
