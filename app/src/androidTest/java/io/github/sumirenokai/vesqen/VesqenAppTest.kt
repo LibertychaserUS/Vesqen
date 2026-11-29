@@ -64,12 +64,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.test.espresso.Espresso
@@ -1032,6 +1034,40 @@ class VesqenAppTest {
         tab("songs").assertIsSelected()
         val songs = tab("songs").getUnclippedBoundsInRoot()
         assertEquals("Songs keeps the 24 dp margin on the left", 24f, songs.left.value, .5f)
+    }
+
+    /**
+     * #416 L-7: the scroll counts from the start edge, which is the right one in a right-to-left
+     * layout. Taking each tab's left edge as its start sent the row to its end as the Library opened,
+     * so the selected Songs left the window, and choosing Playlists then sent the row back.
+     */
+    @Test
+    fun library_tabs_bring_the_chosen_tab_into_view_with_its_margin_right_to_left() {
+        render(
+            grantedState(tracks = sampleTracks), containerWidth = 360.dp, containerHeight = 720.dp,
+            layoutDirection = LayoutDirection.Rtl,
+        )
+        fun tab(name: String) = composeRule.onNodeWithTag("vesqen.library.mode.$name")
+
+        tab("songs").assertIsSelected()
+        assertEquals(
+            "Songs opens at the start, 24 dp from the right",
+            (360.dp - 24.dp).value, tab("songs").getUnclippedBoundsInRoot().right.value, .5f,
+        )
+
+        tab("playlists").performSemanticsAction(SemanticsActions.OnClick)
+        tab("playlists").assertIsSelected()
+        assertEquals(
+            "Playlists keeps the 24 dp margin on the left",
+            24f, tab("playlists").getUnclippedBoundsInRoot().left.value, .5f,
+        )
+
+        tab("songs").performSemanticsAction(SemanticsActions.OnClick)
+        tab("songs").assertIsSelected()
+        assertEquals(
+            "Songs keeps the 24 dp margin on the right",
+            (360.dp - 24.dp).value, tab("songs").getUnclippedBoundsInRoot().right.value, .5f,
+        )
     }
 
     @Test
@@ -5364,6 +5400,7 @@ class VesqenAppTest {
         containerHeight: Dp = 720.dp,
         fontScale: Float? = null,
         darkTheme: Boolean = true,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
         motionPolicy: VesqenMotionPolicy = VesqenMotionPolicy(reduceMotion = true),
         versionName: String = BuildConfig.VERSION_NAME,
         versionCode: Int = BuildConfig.VERSION_CODE,
@@ -5445,15 +5482,17 @@ class VesqenAppTest {
                     )
                 }
                 val renderWithinSize: @Composable () -> Unit = {
-                    if (containerWidth == null) {
-                        app()
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .width(containerWidth)
-                                .height(containerHeight),
-                        ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                        if (containerWidth == null) {
                             app()
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(containerWidth)
+                                    .height(containerHeight),
+                            ) {
+                                app()
+                            }
                         }
                     }
                 }

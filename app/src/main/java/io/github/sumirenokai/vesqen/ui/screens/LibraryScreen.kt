@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -146,6 +147,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.library.ArtistSplitSettings
@@ -956,6 +958,7 @@ private fun LibraryBrowseTabs(
     // row now scrolls the tab and its margin into view itself, from where each tab was placed.
     val scroll = rememberScrollState()
     val margin = with(LocalDensity.current) { LibraryTabMargin.roundToPx() }
+    val layoutDirection = LocalLayoutDirection.current
     val tabSpans = remember { mutableStateMapOf<LibraryBrowseMode, Pair<Int, Int>>() }
     LaunchedEffect(browseMode) {
         val (start, end) = snapshotFlow { tabSpans[browseMode]?.takeIf { scroll.viewportSize > 0 } }.filterNotNull().first()
@@ -983,8 +986,14 @@ private fun LibraryBrowseTabs(
                 onClick = { onBrowseModeChanged(mode) },
                 modifier = Modifier
                     .onPlaced { placed ->
-                        // Offsets inside the row's margin, in the scrolled content's coordinates.
-                        val start = margin + placed.positionInParent().x.roundToInt()
+                        val row = placed.parentLayoutCoordinates ?: return@onPlaced
+                        val start = libraryTabStart(
+                            x = placed.positionInParent().x.roundToInt(),
+                            width = placed.size.width,
+                            rowWidth = row.size.width,
+                            margin = margin,
+                            layoutDirection = layoutDirection,
+                        )
                         val span = start to start + placed.size.width
                         if (tabSpans[mode] != span) tabSpans[mode] = span
                     }
@@ -997,10 +1006,19 @@ private fun LibraryBrowseTabs(
 private val LibraryTabMargin = VesqenSpacing.lg
 
 /**
- * #416 L-7: where the tab row scrolls so the tab from [start] to [end] (scroll content pixels) shows
- * whole with [margin] on both sides. A tab already in view keeps the row still. With the row's own
- * margin equal to [margin], the first tab scrolls to 0 and the last to [max]. A tab wider than the
- * window shows its start.
+ * #416 L-7: how far a tab begins from the start of the scrolled content, its [margin] included.
+ * [x] is the tab's left edge inside the row of [rowWidth], as placement reports it in either layout
+ * direction. ScrollState counts from the start edge, which is the right one in a right-to-left
+ * layout, so there the tab's start is its distance from the row's right edge.
+ */
+internal fun libraryTabStart(x: Int, width: Int, rowWidth: Int, margin: Int, layoutDirection: LayoutDirection): Int =
+    margin + if (layoutDirection == LayoutDirection.Rtl) rowWidth - x - width else x
+
+/**
+ * #416 L-7: where the tab row scrolls so the tab from [start] to [end] (from the content's start
+ * edge, see [libraryTabStart]) shows whole with [margin] on both sides. A tab already in view keeps
+ * the row still. With the row's own margin equal to [margin], the first tab scrolls to 0 and the
+ * last to [max]. A tab wider than the window shows its start.
  */
 internal fun libraryTabScrollTarget(start: Int, end: Int, margin: Int, current: Int, viewport: Int, max: Int): Int {
     val wantedStart = start - margin

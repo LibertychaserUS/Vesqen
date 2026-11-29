@@ -1,5 +1,6 @@
 package io.github.sumirenokai.vesqen.ui.screens
 
+import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -52,5 +53,35 @@ class LibraryTabScrollTargetTest {
     @Test
     fun aRowThatFitsNeverScrolls() {
         assertEquals(0, libraryTabScrollTarget(400, 464, margin, current = 0, viewport = 600, max = 0))
+    }
+
+    // The row inside its margin is 440 px wide. Placement reports each tab's left edge, so in a
+    // right-to-left layout Songs, the first tab, sits at 390 and Playlists, the last, at 0.
+    private val rowWidth = 440
+
+    @Test
+    fun aTabStartsAtItsPlacementInALeftToRightLayout() {
+        assertEquals(24, libraryTabStart(x = 0, width = 50, rowWidth, margin, LayoutDirection.Ltr))
+        assertEquals(400, libraryTabStart(x = 376, width = 64, rowWidth, margin, LayoutDirection.Ltr))
+    }
+
+    @Test
+    fun aTabStartsFromTheRightEdgeInARightToLeftLayout() {
+        // The scroll counts from the start edge; taking the left edge as the start put Songs at 414.
+        assertEquals(24, libraryTabStart(x = 390, width = 50, rowWidth, margin, LayoutDirection.Rtl))
+        assertEquals(400, libraryTabStart(x = 0, width = 64, rowWidth, margin, LayoutDirection.Rtl))
+    }
+
+    @Test
+    fun theChosenTabScrollsTheSameWayInARightToLeftLayout() {
+        fun rtlTarget(x: Int, width: Int, current: Int): Int {
+            val start = libraryTabStart(x, width, rowWidth, margin, LayoutDirection.Rtl)
+            return target(start, start + width, current)
+        }
+        // Songs, selected when the Library opens, keeps the row at its start instead of sending it
+        // to the end; Playlists then takes the row to the end, and Songs brings it back.
+        assertEquals(0, rtlTarget(x = 390, width = 50, current = 0))
+        assertEquals(max, rtlTarget(x = 0, width = 64, current = 0))
+        assertEquals(0, rtlTarget(x = 390, width = 50, current = max))
     }
 }
