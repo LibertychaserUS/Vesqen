@@ -3,7 +3,7 @@ package io.github.sumirenokai.vesqen.ui.components
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** #416 L-4: a scrolling dialog body marks an edge only while text lies past it. */
+/** #416 L-4, L-7: a scrolling area marks an edge only while content lies past it. */
 class ScrollEdgeFadeTest {
     private val fade = 40f
 

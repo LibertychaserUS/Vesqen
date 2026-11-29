@@ -1013,6 +1013,27 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.library.playlist.delete-confirm").assertIsDisplayed()
     }
 
+    /**
+     * #416 L-7: choosing Playlists cut the first tab to "ongs", and choosing Songs again only brought
+     * the tab itself into view, so it touched the window's edge without its 24 dp margin.
+     */
+    @Test
+    fun library_tabs_bring_the_chosen_tab_into_view_with_its_margin() {
+        render(grantedState(tracks = sampleTracks), containerWidth = 360.dp, containerHeight = 720.dp)
+        fun tab(name: String) = composeRule.onNodeWithTag("vesqen.library.mode.$name")
+
+        tab("playlists").performSemanticsAction(SemanticsActions.OnClick)
+        tab("playlists").assertIsSelected()
+        val playlists = tab("playlists").getUnclippedBoundsInRoot()
+        assertEquals("Playlists keeps the 24 dp margin on the right", (360.dp - 24.dp).value, playlists.right.value, .5f)
+
+        // A tap on the part of Songs still showing, as a person would make it.
+        tab("songs").performSemanticsAction(SemanticsActions.OnClick)
+        tab("songs").assertIsSelected()
+        val songs = tab("songs").getUnclippedBoundsInRoot()
+        assertEquals("Songs keeps the 24 dp margin on the left", 24f, songs.left.value, .5f)
+    }
+
     @Test
     fun catalog_mutation_failure_keeps_existing_library_rows_visible() {
         render(
