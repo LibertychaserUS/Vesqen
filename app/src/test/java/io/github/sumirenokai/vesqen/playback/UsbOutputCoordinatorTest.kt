@@ -2231,6 +2231,87 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `a queued reconfiguration does not inspect a DAC just returned while paused`() {
+        reachDirectActive()
+        player.pause()
+        idle()
+
+        // Queue reconfiguration behind the already due pause deadline.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(30_001))
+        direct.calls.clear()
+        coordinator.requestMode(UsbOutputMode.STRICT_BIT_PERFECT)
+        idle()
+
+        assertStatus(UsbOutputPhase.AVAILABLE, "direct_usb.available")
+        assertFalse(player.playWhenReady)
+        assertEquals(listOf("release"), direct.calls)
+    }
+
+    @Test
+    fun `a Play that first recovers the DAC preserves the countdown`() {
+        connectDacWithMixer()
+        start(direct = direct)
+        loadTrack()
+        requestStrict()
+        val timer = startCountdown()
+        val countdown = timer.state
+        direct.recoveryPending = true
+        direct.deferRecovery = true
+
+        player.play()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "direct_usb.recovering")
+        assertEquals(countdown, timer.state)
+
+        // A further Play while recovery is pending stops a re-prepared player again.
+        player.pause()
+        player.prepare()
+        player.play()
+        idle()
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertEquals(countdown, timer.state)
+
+        direct.recoveryPending = false
+        checkNotNull(direct.pendingRecovery)(DirectUsbRecoveryResult())
+        idle()
+        strictOutput()
+        idle()
+        assertTrue(player.playWhenReady)
+        assertEquals(countdown, timer.state)
+    }
+
+    @Test
+    fun `first use confirmation preserves the countdown across the waiting period`() {
+        val device = UsbDeviceIdentity(1, 2, 3)
+        assertCountdownSurvivesConsent(DirectUsbInspection.IntroductionNeeded("Test DAC", device), DIRECT_USB_INTRODUCTION)
+    }
+
+    @Test
+    fun `fixed volume confirmation preserves the countdown across the waiting period`() {
+        val device = UsbDeviceIdentity(1, 2, 3)
+        assertCountdownSurvivesConsent(DirectUsbInspection.Ready("Test DAC", PLAN_48K_24, device), FIXED_VOLUME_CONFIRMATION)
+    }
+
+    private fun assertCountdownSurvivesConsent(inspection: DirectUsbInspection, code: String) {
+        direct.inspection = inspection
+        connect(dac)
+        start(direct = direct)
+        loadTrack()
+        player.play()
+        idle()
+        val timer = startCountdown()
+        val countdown = timer.state
+
+        requestStrict()
+        assertEquals(code, status().decisionCode)
+        assertEquals(countdown, timer.state)
+        assertTrue(answer(status(), true))
+        idle()
+        assertTrue(player.playWhenReady)
+        assertEquals(countdown, timer.state)
+    }
+
+    @Test
     fun `a paused direct USB session can return the device without losing its countdown`() {
         reachDirectActive()
         val timer = startCountdown()

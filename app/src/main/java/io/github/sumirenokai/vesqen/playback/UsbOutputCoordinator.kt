@@ -465,7 +465,7 @@ internal class UsbOutputCoordinator(
         }
         if (recoveryInProgress) {
             resumeAfterRecovery = playWhenReady
-            if (playWhenReady) player?.stop()
+            if (playWhenReady) player?.let(::stopForOutputChange)
             return
         }
         if (playWhenReady && returnTarget == null && (currentMode() == UsbOutputMode.STRICT_BIT_PERFECT || currentStatus().phase == UsbOutputPhase.FAILED) &&
@@ -1427,10 +1427,15 @@ internal class UsbOutputCoordinator(
         synchronized(lock) { mode = UsbOutputMode.STRICT_BIT_PERFECT }
         resumeAfterRecovery = resumeAfterRecovery || player?.playWhenReady == true || resumeAfterConfiguration
         configurationOrigin = origin
-        player?.stop()
+        player?.let(::stopForOutputChange)
         publish(phase = UsbOutputPhase.APPLYING, decisionCode = "direct_usb.recovering")
         attemptRecovery(route, mayRequestPermission = true)
         return true
+    }
+
+    private fun stopForOutputChange(player: ExoPlayer) {
+        onPlayerStopping(true)
+        player.stop()
     }
 
     private fun attemptRecovery(route: DirectUsbRoute, mayRequestPermission: Boolean) {
@@ -1593,15 +1598,13 @@ internal class UsbOutputCoordinator(
             directOutputOpened = false // The next output starts a new list of sources.
             resumeAfterConfiguration = resume
             configurationOrigin = origin
+            queuedReconfigureGeneration = null
             ++configurationGeneration
         }
         // stop() abandons Media3's focus request, so an interruption keeps the renderer
         // suppressed or backpressured until the existing focus owner can report a gain.
         if (stopPlayer) {
-            player?.let {
-                onPlayerStopping(true)
-                it.stop()
-            }
+            player?.let(::stopForOutputChange)
             publishReturning(target)
         } else {
             publishDirect(UsbOutputPhase.APPLYING, "direct_usb.interrupted")
@@ -1807,7 +1810,7 @@ internal class UsbOutputCoordinator(
         }
         route.release()
         activePlayer.pause()
-        activePlayer.stop()
+        stopForOutputChange(activePlayer)
         communicationMonitor?.setEnabled(false)
         publish(phase = if (introduction) UsbOutputPhase.APPLYING else UsbOutputPhase.AVAILABLE, source = source,
             decisionCode = if (introduction) DIRECT_USB_INTRODUCTION else FIXED_VOLUME_CONFIRMATION,
