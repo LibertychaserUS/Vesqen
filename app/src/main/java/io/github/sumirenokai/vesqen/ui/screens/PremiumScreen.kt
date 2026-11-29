@@ -66,8 +66,8 @@ fun PremiumScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.premium"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {

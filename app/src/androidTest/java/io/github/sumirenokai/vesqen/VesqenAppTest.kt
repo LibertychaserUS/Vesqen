@@ -1060,6 +1060,34 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.settings.footer").assertIsDisplayed()
     }
 
+    /** #416 L-1: fillMaxWidth before widthIn left the 720 dp measure without effect on wide windows. */
+    @Test
+    fun settings_and_its_pages_keep_a_centred_720dp_column_on_a_wide_window() {
+        render(grantedState(), containerWidth = 900.dp, containerHeight = 720.dp)
+        val contentCentre = (NavigationRailWidth + 900.dp) / 2
+        fun assertCentredColumn(tag: String) {
+            val column = composeRule.onNodeWithTag(tag).assertWidthIsEqualTo(720.dp).getUnclippedBoundsInRoot()
+            val centre = (column.left + column.right) / 2
+            assertTrue("$tag is centred: $centre, expected $contentCentre", abs((centre - contentCentre).value) <= 1f)
+        }
+        composeRule.onNodeWithTag("vesqen.nav.settings").performClick()
+        assertCentredColumn("vesqen.settings")
+
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.about"))
+        composeRule.onNodeWithTag("vesqen.settings.about").performClick()
+        assertCentredColumn("vesqen.about")
+        composeRule.onNodeWithTag("vesqen.about.back").performClick()
+
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.privacy-policy"))
+        composeRule.onNodeWithTag("vesqen.settings.privacy-policy").performClick()
+        assertCentredColumn("vesqen.privacy")
+        composeRule.onNodeWithTag("vesqen.privacy.back").performClick()
+
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.licenses"))
+        composeRule.onNodeWithTag("vesqen.settings.licenses").performClick()
+        assertCentredColumn("vesqen.licenses")
+    }
+
     @Test
     fun settings_update_card_follows_each_update_state() {
         val release = UpdateRelease(

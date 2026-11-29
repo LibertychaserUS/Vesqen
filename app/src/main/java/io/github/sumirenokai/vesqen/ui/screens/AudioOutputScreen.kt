@@ -109,8 +109,8 @@ fun AudioOutputScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.audio-output"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {

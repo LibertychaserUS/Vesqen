@@ -49,8 +49,8 @@ fun LicensesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag(if (selected == null) "vesqen.licenses" else "vesqen.licenses.detail"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {

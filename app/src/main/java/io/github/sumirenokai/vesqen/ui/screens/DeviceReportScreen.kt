@@ -78,7 +78,7 @@ fun DeviceReportScreen(
     val discardOnBack = report != null && state !is DeviceReportState.Sending
     BackHandler(enabled = discardOnBack) { deviceReporter.discard() }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.fillMaxHeight().fillMaxWidth().widthIn(max = 720.dp)) {
+        Column(Modifier.fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()

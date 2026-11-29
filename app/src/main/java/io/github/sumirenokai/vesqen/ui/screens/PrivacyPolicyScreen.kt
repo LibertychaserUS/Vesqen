@@ -85,8 +85,8 @@ fun PrivacyPolicyScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.privacy"),
             contentPadding = PaddingValues(
                 horizontal = VesqenSpacing.lg,
