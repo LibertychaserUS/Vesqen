@@ -3180,6 +3180,45 @@ class VesqenAppTest {
         composeRule.onAllNodesWithTag("vesqen.chain.summary").assertCountEquals(0)
     }
 
+    /**
+     * #416 L-8: the advanced dashboard sat 16 dp in while the summary keeps 24 dp, and the file
+     * container read "flac" beside the codec label "FLAC".
+     */
+    @Test
+    fun chain_advanced_cards_keep_the_page_margin_and_show_the_container_in_capitals() {
+        val snapshot = chainTelemetrySnapshot().let { base ->
+            base.copy(
+                metrics = base.metrics + TelemetryMetric(
+                    id = TelemetryMetricCatalog.SOURCE_CONTAINER,
+                    section = TelemetrySection.SOURCE,
+                    evidence = TelemetryEvidence.Estimated(
+                        reading = TelemetryReading.Text("flac"),
+                        source = TelemetryDataSource(TelemetrySourceId("test.telemetry")),
+                        observedAtEpochMs = base.capturedAtEpochMs,
+                        observedAtElapsedRealtimeMs = base.capturedAtElapsedRealtimeMs,
+                        methodId = "library.filename_extension",
+                    ),
+                ),
+            )
+        }
+        render(
+            state = activePlaybackState(),
+            playbackTelemetry = FakePlaybackTelemetry(snapshot),
+            containerWidth = 360.dp,
+            containerHeight = 720.dp,
+        )
+        composeRule.onNodeWithTag("vesqen.nav.chain").performClick()
+        openAdvancedChain()
+
+        chainNode("vesqen.chain.metric.source.container")
+        composeRule.onNodeWithTag("vesqen.chain.metric-value.source.container", useUnmergedTree = true)
+            .assertTextEquals("FLAC")
+        val grid = composeRule.onNodeWithTag("vesqen.chain.metrics").getUnclippedBoundsInRoot()
+        val card = composeRule.onNodeWithTag("vesqen.chain.metric.source.container").getUnclippedBoundsInRoot()
+        assertEquals("24 dp to the left of the card", 24f, (card.left - grid.left).value, .5f)
+        assertEquals("24 dp to the right of the card", 24f, (grid.right - card.right).value, .5f)
+    }
+
     @Test
     fun chain_numeric_readouts_do_not_reflow_at_360dp_in_raw_units() {
         assertChainNumericReadoutsStayStable(360.dp, ChainUnitDisplayMode.RAW)

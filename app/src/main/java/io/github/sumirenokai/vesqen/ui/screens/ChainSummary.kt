@@ -1030,7 +1030,7 @@ private fun ChainPinnedCard(
  * letter spacing breaks up Chinese text, so the evidence line uses plain small body text.
  */
 @Composable
-private fun evidenceStyle() = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
+internal fun evidenceStyle() = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp)
 
 /** B §5: pinned values are 34 px serif digits; their box is sized for that. */
 private val PinnedValueSize = 34.sp
