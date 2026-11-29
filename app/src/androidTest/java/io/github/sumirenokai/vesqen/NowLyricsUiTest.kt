@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -188,14 +190,14 @@ class NowLyricsUiTest {
 
     @Test
     fun theCurrentLineIsBoldAndMovesWithThePosition() {
-        var position by mutableStateOf(5_500L)
-        setNow(positionMs = { position })
+        val position = mutableLongStateOf(5_500L)
+        setNow(playbackPosition = position)
 
         compose.onNodeWithText("Over the hill", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(isBold("Over the hill"))
         assertFalse(isBold("Morning light"))
         assertFalse(isBold("晨光"))
-        position = 1_200
+        compose.runOnIdle { position.longValue = 1_200 }
         compose.waitForIdle()
         assertTrue(isBold("Morning light"))
         assertFalse(isBold("Over the hill"))
@@ -526,6 +528,7 @@ class NowLyricsUiTest {
         height: Dp = 720.dp,
         fontScale: Float = 1f,
         landscape: Boolean = false,
+        playbackPosition: State<Long>? = null,
     ) {
         screen.value = {
             val density = LocalDensity.current
@@ -544,6 +547,7 @@ class NowLyricsUiTest {
                             positionMs = positionMs(),
                             queueSize = 1,
                         ),
+                        playbackPosition = playbackPosition,
                         currentTrack = track,
                         artworkTrack = track,
                         onBackToLibrary = {},

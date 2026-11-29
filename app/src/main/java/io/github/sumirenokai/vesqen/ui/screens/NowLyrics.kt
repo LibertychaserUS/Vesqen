@@ -40,6 +40,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -140,7 +141,7 @@ internal fun rememberTrackLyrics(
 @Composable
 internal fun NowLyricsPane(
     lyrics: TrackLyrics?,
-    positionMs: Long,
+    playbackPosition: State<Long>,
     durationMs: Long,
     isPlaying: Boolean,
     canSeek: Boolean,
@@ -161,7 +162,7 @@ internal fun NowLyricsPane(
             is TrackLyrics.Found -> when (val content = lyrics.lyrics) {
                 is Lyrics.Synced -> SyncedLyrics(
                     lyrics = content,
-                    positionMs = positionMs,
+                    playbackPosition = playbackPosition,
                     durationMs = durationMs,
                     isPlaying = isPlaying,
                     canSeek = canSeek,
@@ -194,7 +195,7 @@ internal fun NowLyricsPane(
 @Composable
 private fun SyncedLyrics(
     lyrics: Lyrics.Synced,
-    positionMs: Long,
+    playbackPosition: State<Long>,
     durationMs: Long,
     isPlaying: Boolean,
     canSeek: Boolean,
@@ -202,7 +203,7 @@ private fun SyncedLyrics(
     onSeek: (Long) -> Unit,
     onShowCover: () -> Unit,
 ) {
-    val currentIndex = rememberCurrentLyricLine(lyrics, positionMs, isPlaying)
+    val currentIndex = rememberCurrentLyricLine(lyrics, playbackPosition, isPlaying)
     val listState = rememberLazyListState()
     val touchExploration = rememberTouchExplorationEnabled()
     // Any move of the list that following did not make is the listener's: a drag, a fling, or a
@@ -359,17 +360,16 @@ internal fun lineIndexAtMarker(marker: Int, rows: List<LyricRowBounds>): Int? = 
  */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
-private fun rememberCurrentLyricLine(lyrics: Lyrics.Synced, positionMs: Long, isPlaying: Boolean): Int {
-    val latestPosition by rememberUpdatedState(positionMs)
-    var index by remember(lyrics, isPlaying) { mutableIntStateOf(lyrics.lineIndexAt(positionMs)) }
+private fun rememberCurrentLyricLine(lyrics: Lyrics.Synced, playbackPosition: State<Long>, isPlaying: Boolean): Int {
+    var index by remember(lyrics, isPlaying) { mutableIntStateOf(lyrics.lineIndexAt(playbackPosition.value)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lyrics, isPlaying, lifecycle) {
+    LaunchedEffect(lyrics, isPlaying, lifecycle, playbackPosition) {
         if (!isPlaying) return@LaunchedEffect
         var lastReportedPosition: Long? = null
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val positions = Channel<Long>(Channel.CONFLATED)
             launch {
-                snapshotFlow { latestPosition }.collect { position ->
+                snapshotFlow { playbackPosition.value }.collect { position ->
                     if (position != lastReportedPosition) positions.send(position)
                 }
             }
@@ -396,7 +396,7 @@ private fun rememberCurrentLyricLine(lyrics: Lyrics.Synced, positionMs: Long, is
             }
         }
     }
-    return if (isPlaying) index else lyrics.lineIndexAt(positionMs)
+    return if (isPlaying) index else lyrics.lineIndexAt(playbackPosition.value)
 }
 
 /**

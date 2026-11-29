@@ -136,7 +136,7 @@ class VesqenViewModel(application: Application) : AndroidViewModel(application) 
     )
         private set
 
-    // The shell reads stable playback facts. Only focused Now observes the periodic cursor.
+    // The shell reads stable playback facts. Now passes the periodic cursor to its position controls.
     internal val shellState = derivedStateOf(structuralEqualityPolicy()) {
         val state = uiState
         state.copy(playback = state.playback.copy(positionMs = 0L))
