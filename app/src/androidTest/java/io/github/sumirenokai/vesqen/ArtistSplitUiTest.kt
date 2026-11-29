@@ -193,9 +193,11 @@ class ArtistSplitUiTest {
         compose.onNodeWithTag("vesqen.settings.artist-kept-names").performClick()
         val minimum = with(compose.density) { 48.dp.toPx() }
         listOf("save", "restore").forEach { button ->
-            // Restore defaults sits under the field, in the body that scrolls (#416 L-6).
-            val bounds = compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.$button").performScrollTo().assertIsDisplayed()
-                .fetchSemanticsNode().boundsInRoot
+            val node = compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.$button")
+            // Restore defaults sits under the field, in the body that scrolls (#416 L-6). Save stays
+            // in the dialog's button row, which has nothing to scroll.
+            if (button == "restore") node.performScrollTo()
+            val bounds = node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$button is at least 48 dp tall", bounds.height >= minimum - 1f)
         }
         compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.input").assertIsDisplayed()
