@@ -1325,6 +1325,8 @@ private fun AlbumPage(
     }
 }
 
+private val AlbumTrackTextPadding = 6.dp
+
 @Composable
 private fun AlbumTrackRow(
     number: Int,
@@ -1365,7 +1367,9 @@ private fun AlbumTrackRow(
         )
         Text(
             text = title,
-            modifier = Modifier.weight(1f),
+            // #416 L-9: the space above and below the title keeps large text off the hairlines. It
+            // sits on the title, not the row, so the 48 dp button keeps the row at 48 dp at default text.
+            modifier = Modifier.weight(1f).padding(vertical = AlbumTrackTextPadding),
             style = MaterialTheme.typography.bodyMedium,
             color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

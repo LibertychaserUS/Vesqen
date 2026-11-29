@@ -4527,6 +4527,39 @@ class VesqenAppTest {
         assertEquals(listOf(1L, 2L), queuedTrackIds)
     }
 
+    /** #416 L-9: rows without vertical padding put large text right against their hairlines. */
+    @Test
+    fun track_rows_keep_their_titles_off_the_hairlines_at_200_percent_text() {
+        val tracks = listOf(
+            AudioTrack(
+                id = 21, contentUri = "content://media/external/audio/media/21", title = "Brass Lantern",
+                artist = "Otis Vale", album = "Copper Hours", albumArtist = "Otis Vale", durationMs = 240_000,
+                trackNumber = 1, dateModifiedSeconds = 200,
+            ),
+            AudioTrack(
+                id = 22, contentUri = "content://media/external/audio/media/22", title = "Slow Furnace",
+                artist = "Otis Vale", album = "Copper Hours", albumArtist = "Otis Vale", durationMs = 240_000,
+                trackNumber = 2, dateModifiedSeconds = 200,
+            ),
+        )
+        render(grantedState(tracks = tracks), fontScale = 2f)
+        fun assertTitleGap(title: String, minimum: Dp) {
+            val row = composeRule.onNodeWithTag("vesqen.library.track.21").getUnclippedBoundsInRoot()
+            val text = composeRule.onNode(
+                hasText(title) and hasAnyAncestor(hasTestTag("vesqen.library.track.21")),
+                useUnmergedTree = true,
+            ).getUnclippedBoundsInRoot()
+            assertTrue("$title starts ${text.top - row.top} below its row", text.top - row.top >= minimum)
+            assertTrue("$title ends ${row.bottom - text.bottom} above its row's end", row.bottom - text.bottom >= minimum)
+        }
+        assertTitleGap("Brass Lantern", 6.dp)
+
+        composeRule.onNodeWithTag("vesqen.library.mode.albums").performClick()
+        composeRule.onNode(hasText("Copper Hours") and hasAnyAncestor(hasTestTag("vesqen.library.shelf"))).performClick()
+        composeRule.onNodeWithTag("vesqen.library.album.title").assertTextEquals("Copper Hours")
+        assertTitleGap("Brass Lantern", 6.dp)
+    }
+
     @Test
     fun albums_show_the_recent_shelf_above_the_full_list_and_open_the_album_page() {
         fun track(id: Long, title: String, album: String, artist: String, number: Int, added: Long) = AudioTrack(
