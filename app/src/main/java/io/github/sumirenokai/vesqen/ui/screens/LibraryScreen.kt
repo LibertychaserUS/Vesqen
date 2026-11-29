@@ -1871,8 +1871,12 @@ private fun LibraryMutationFailureNotice() {
     }
 }
 
-/** In a Column, the height left to this child is what the children above it did not take. */
-private fun Modifier.atMostShareOfRemainingHeight(share: Float): Modifier = layout { measurable, constraints ->
+/**
+ * Caps a Column child at [share] of the height the Column offers it. A Column offers each unweighted
+ * child what the unweighted children measured before it left, and measures weighted children last,
+ * so a child under a weighted list is offered nearly the whole height (the device report's actions).
+ */
+internal fun Modifier.atMostShareOfRemainingHeight(share: Float): Modifier = layout { measurable, constraints ->
     val maxHeight = if (constraints.hasBoundedHeight) {
         (constraints.maxHeight * share).toInt().coerceAtLeast(constraints.minHeight)
     } else {

@@ -1500,6 +1500,35 @@ class VesqenAppTest {
         assertTrue("Start over is centred", abs((startOverCentre - pageCentre).value) <= 1f)
     }
 
+    /**
+     * #416 L-14: at 320 dp and 200% text the fixed area under the preview had no height limit. The
+     * stacked buttons, the Email note and Start over left the header and preview almost no height,
+     * and with an upload receipt the area outgrew the page: the header went and Email and Start over
+     * sat below the window with nothing to scroll.
+     */
+    @Test
+    fun device_report_keeps_its_header_and_start_over_reachable_at_320dp_and_200_percent_text() {
+        val reporter = FakeDeviceReporter()
+        render(
+            grantedState(), deviceReporter = reporter, reportUploadAvailable = true,
+            containerWidth = 320.dp, containerHeight = 533.dp, fontScale = 2f,
+        )
+        openDeviceReport()
+        val artifact = DeviceReportArtifact(("{\"schemaVersion\":1,\"x\":\"" + "a".repeat(45_000) + "\"}\n").toByteArray(Charsets.UTF_8))
+        composeRule.runOnIdle { reporter.emit(DeviceReportState.Preview(artifact)) }
+        composeRule.onNodeWithTag("vesqen.report.back").assertIsDisplayed()
+        composeRule.onNodeWithTag("vesqen.report.preview.0").assertIsDisplayed()
+
+        val receipt = "00000000-0000-4000-8000-000000000000"
+        composeRule.runOnIdle { reporter.emit(DeviceReportState.Sent(artifact, DeviceReportDelivery.UPLOAD, receipt)) }
+        composeRule.onNodeWithTag("vesqen.report.receipt").assertIsDisplayed()
+        composeRule.onNodeWithTag("vesqen.report.back").assertIsDisplayed()
+        // The result and the actions scroll inside their own area under the preview.
+        composeRule.onNodeWithTag("vesqen.report.email").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vesqen.report.start-over").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(DeviceReportState.Editing, reporter.snapshot.value.state) }
+    }
+
     @Test
     fun device_report_buttons_keep_whole_labels_side_by_side_at_130_percent_text() {
         assertDeviceReportButtonLabels(width = 360.dp, fontScale = 1.3f)
