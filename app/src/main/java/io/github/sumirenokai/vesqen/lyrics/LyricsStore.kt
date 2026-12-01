@@ -49,15 +49,12 @@ internal class LyricsStore(
     private var generation = 0L
     private val contentRevisions = HashMap<Long, Long>()
     private var loadedTrackIds: MutableSet<Long>? = null
-    private val duplicate: (File, File) -> Unit = duplicate ?: ::linkOrCopy
 
-    /** What [prepareMerge] did for each `(from, into)` of the open merging transaction. */
-    private val preparedMerges = HashMap<Pair<Long, Long>, MergePreparation>()
-    private var deferredAdjustmentRecovery: IOException? = null
-    private val adjustmentMerges = LyricsAdjustmentMerges(
+    private var deferredMergeRecovery: IOException? = null
+    private val fileMerges = LyricsFileMerges(
         directory,
         write = { target, bytes -> writeAtomically(target) { it.write(bytes) } },
-        duplicate = this.duplicate,
+        duplicate = duplicate ?: ::linkOrCopy,
     )
     private val state = MutableStateFlow(ImportedLyrics())
     val importedLyrics: StateFlow<ImportedLyrics> = state.asStateFlow()
@@ -99,6 +96,7 @@ internal class LyricsStore(
     ): LyricsAdjustmentResult = synchronized(lock) {
         if (generation != expectedGeneration) return LyricsAdjustmentResult.TRACK_CHANGED
         if (contentEpoch(trackId) != expectedContentEpoch) return LyricsAdjustmentResult.LYRICS_CHANGED
+        if (awaitingRecovery(trackId)) return LyricsAdjustmentResult.FAILED
         val target = adjustmentFile(trackId, contentRevision)
         val current = try {
             readAdvance(target)
@@ -143,6 +141,7 @@ internal class LyricsStore(
         if (stored.size > MAX_LYRICS_TEXT_BYTES) return LyricsImportResult.TOO_LARGE
         return synchronized(lock) {
             if (generation != expectedGeneration) return LyricsImportResult.TRACK_CHANGED
+            if (awaitingRecovery(trackId, importsOnly = true)) return LyricsImportResult.FAILED
             try {
                 writeAtomically(fileFor(trackId)) { output -> output.write(stored) }
             } catch (_: IOException) {
@@ -158,6 +157,7 @@ internal class LyricsStore(
     fun remove(trackId: Long, expectedGeneration: Long = generation()) {
         synchronized(lock) {
             if (generation != expectedGeneration) return
+            if (awaitingRecovery(trackId)) throw IOException("Lyrics merge recovery is pending", deferredMergeRecovery)
             val imported = try {
                 read(trackId)?.let(::readLyricsFile) as? SourceLyrics.Readable
             } catch (_: IOException) {
@@ -180,8 +180,8 @@ internal class LyricsStore(
             contentRevisions.clear()
             directory.listFiles()?.forEach(File::delete)
             loadedTrackIds = HashSet()
-            adjustmentMerges.clear()
-            deferredAdjustmentRecovery = null
+            fileMerges.clear()
+            deferredMergeRecovery = null
             publish()
         }
     }
@@ -194,11 +194,14 @@ internal class LyricsStore(
     fun sweep(catalog: CatalogTrackIds, expectedGeneration: Long) {
         synchronized(lock) {
             if (generation != expectedGeneration) return
-            val gone = trackIds().filter { it !in catalog.trackIds && it <= catalog.largestAssignedId }
+            val protectedImports = withMergeJournal { fileMerges.protectedTrackIds(importsOnly = true) } ?: return
+            val gone = trackIds().filter {
+                it !in protectedImports && it !in catalog.trackIds && it <= catalog.largestAssignedId
+            }
             gone.forEach { trackId -> fileFor(trackId).delete() }
             gone.forEach { contentChanged(it) }
             trackIds().removeAll(gone.toSet())
-            val mergeProtected = withAdjustmentJournal { adjustmentMerges.protectedTrackIds() }
+            val mergeProtected = withMergeJournal { fileMerges.protectedTrackIds() }
             if (mergeProtected == null) {
                 if (gone.isNotEmpty()) publish()
                 return
@@ -214,93 +217,75 @@ internal class LyricsStore(
 
     override fun prepareMerge(from: Long, into: Long) {
         synchronized(lock) {
-            deferredAdjustmentRecovery?.let { failure ->
-                val protected = adjustmentMerges.protectedTrackIds()
+            deferredMergeRecovery?.let { failure ->
+                val protected = fileMerges.protectedTrackIds()
                 if (from in protected || into in protected) {
-                    throw IOException("An earlier lyric adjustment merge still needs recovery", failure)
+                    throw IOException("An earlier lyrics merge still needs recovery", failure)
                 }
             }
-            // The journal must be durable before either sidecar or imported-file preparation.
-            val transfersAdjustments = adjustmentMerges.prepare(from, into)
-            preparedMerges[from to into] = when {
-                from == into || into in trackIds() || from !in trackIds() -> MergePreparation.NOTHING
-                else -> try {
-                    duplicate(fileFor(from), fileFor(into))
-                    contentChanged(into)
-                    trackIds().add(into)
-                    publish()
-                    MergePreparation.DUPLICATED
-                } catch (_: IOException) {
-                    moveForMerge(from, into)
-                }
+            trackIds()
+            if (fileMerges.prepare(from, into)) {
+                refreshImports(from, into)
+                publish()
             }
-            if (transfersAdjustments) publish()
         }
-    }
-
-    /**
-     * A full disk: the file is renamed to the survivor now, inside the transaction, since a rename
-     * needs no space. After the commit it is already where it belongs, so neither a process death
-     * before the clean-up nor a clean-up that reads the catalog then can delete it; a rollback
-     * renames it back. Only a crash before the commit leaves it with the survivor early.
-     */
-    private fun moveForMerge(from: Long, into: Long): MergePreparation = try {
-        Files.move(fileFor(from).toPath(), fileFor(into).toPath(), StandardCopyOption.ATOMIC_MOVE)
-        contentChanged(from, into)
-        trackIds().remove(from)
-        trackIds().add(into)
-        publish()
-        MergePreparation.MOVED
-    } catch (_: IOException) {
-        // The only copy stays where it is; the commit must not delete it.
-        MergePreparation.KEPT
     }
 
     override fun recoverMerges(trackExists: (Long) -> Boolean) {
         synchronized(lock) {
-            deferredAdjustmentRecovery = null
-            withAdjustmentJournal { adjustmentMerges.recover(trackExists) }
+            deferredMergeRecovery = null
+            // load() can finish on another dispatcher before the database opens. Refresh its cached
+            // membership after recovery, including a partial recovery stopped by an I/O error.
+            val touched = withMergeJournal { fileMerges.protectedTrackIds() }.orEmpty()
+            withMergeJournal { fileMerges.recover(trackExists) }
+            if (touched.isNotEmpty()) {
+                refreshImports(*touched.toLongArray())
+                publish()
+            }
         }
     }
 
     override fun mergeCommitted(from: Long, into: Long) {
         synchronized(lock) {
-            when (preparedMerges.remove(from to into)) {
-                MergePreparation.MOVED, MergePreparation.KEPT -> Unit
-                MergePreparation.NOTHING, MergePreparation.DUPLICATED, null -> if (removeImport(from)) publish()
-            }
-            withAdjustmentJournal { adjustmentMerges.committed() }
+            val cleaned = withMergeJournal { fileMerges.committed() }
+            if (refreshImports(from, into) || cleaned == true) publish()
         }
     }
 
     override fun mergeRolledBack(from: Long, into: Long) {
         synchronized(lock) {
-            when (preparedMerges.remove(from to into)) {
-                MergePreparation.DUPLICATED -> if (removeImport(into)) publish()
-                MergePreparation.MOVED -> try {
-                    Files.move(fileFor(into).toPath(), fileFor(from).toPath(), StandardCopyOption.ATOMIC_MOVE)
-                    contentChanged(from, into)
-                    trackIds().remove(into)
-                    trackIds().add(from)
-                    publish()
-                } catch (_: IOException) {
-                    // It stays with the survivor rather than being lost.
-                }
-                MergePreparation.NOTHING, MergePreparation.KEPT, null -> Unit
-            }
-            withAdjustmentJournal { adjustmentMerges.rolledBack() }
+            withMergeJournal { fileMerges.rolledBack() }
+            refreshImports(from, into)
             publish()
         }
+    }
+
+    private fun refreshImports(vararg ids: Long): Boolean {
+        var changed = false
+        val imports = trackIds()
+        for (id in ids) {
+            val membershipChanged = if (fileFor(id).isFile) imports.add(id) else imports.remove(id)
+            if (membershipChanged) {
+                contentChanged(id)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private fun awaitingRecovery(trackId: Long, importsOnly: Boolean = false): Boolean {
+        if (deferredMergeRecovery == null) return false
+        return withMergeJournal { trackId in fileMerges.protectedTrackIds(importsOnly) } ?: true
     }
 
     /**
      * Defer an I/O failure to the next catalog open. Keep the journal and the cause so a later merge
      * cannot change IDs still needed by recovery, while the playback follower can continue.
      */
-    private inline fun <T> withAdjustmentJournal(action: () -> T): T? = try {
+    private inline fun <T> withMergeJournal(action: () -> T): T? = try {
         action()
     } catch (failure: IOException) {
-        deferredAdjustmentRecovery = failure
+        deferredMergeRecovery = failure
         null
     }
 
@@ -380,8 +365,6 @@ internal class LyricsStore(
             temporary.delete()
         }
     }
-
-    private enum class MergePreparation { NOTHING, DUPLICATED, MOVED, KEPT }
 }
 
 private const val LYRICS_SUFFIX = ".lrc"

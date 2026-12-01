@@ -9,8 +9,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/** Adjustment-only recovery: SQLite decides whether a prepared file transfer committed. */
-internal class LyricsAdjustmentMerges(
+/** Imported lyrics and timing adjustments: SQLite decides whether a prepared file transfer committed. */
+internal class LyricsFileMerges(
     private val directory: File,
     private val write: (File, ByteArray) -> Unit,
     private val duplicate: (File, File) -> Unit,
@@ -19,13 +19,16 @@ internal class LyricsAdjustmentMerges(
 
     fun prepare(from: Long, into: Long): Boolean {
         if (from == into) return false
-        val entries = files(from).map { file ->
+        val entries = files(from).mapTo(mutableListOf()) { file ->
             val key = file.name.substringAfter('.').removeSuffix(SUFFIX)
             Entry(key, target(into, key).exists())
         }
+        val transfersImport = target(from, IMPORT).isFile
+        if (transfersImport) entries += Entry(IMPORT, target(into, IMPORT).exists())
         if (entries.isEmpty()) return false
         val order = (journals().maxOfOrNull { it.order } ?: 0L) + 1L
-        val file = File(directory, "$PREFIX${order.toString().padStart(20, '0')}-$from-$into.merge")
+        val prefix = if (transfersImport) IMPORT_PREFIX else ADJUSTMENT_PREFIX
+        val file = File(directory, "$prefix${order.toString().padStart(20, '0')}-$from-$into.merge")
         val journal = Journal(order, from, into, entries, file)
         // This must precede the first sidecar mutation, even if the process dies before prepareCommit.
         val bytes = encode(journal)
@@ -45,10 +48,11 @@ internal class LyricsAdjustmentMerges(
     }
 
     /** All prepares in this transaction are already committed, including chained merges. */
-    fun committed() {
+    fun committed(): Boolean {
         val records = pending.toList()
         pending.clear()
         complete(records, trackExists = null)
+        return records.isNotEmpty()
     }
 
     fun rolledBack() {
@@ -60,7 +64,7 @@ internal class LyricsAdjustmentMerges(
     fun clear() = pending.clear()
 
     /** A concurrent post-scan sweep must not remove a prepared transfer's only remaining copy. */
-    fun protectedTrackIds(): Set<Long> = journals().flatMap { listOf(it.from, it.into) }.toSet()
+    fun protectedTrackIds(importsOnly: Boolean = false): Set<Long> = journals(importsOnly).flatMap { listOf(it.from, it.into) }.toSet()
 
     fun recover(trackExists: (Long) -> Boolean) {
         val records = journals()
@@ -112,21 +116,30 @@ internal class LyricsAdjustmentMerges(
         delete(record.file)
     }
 
-    private fun journals(): List<Journal> = directory.listFiles().orEmpty()
-        .filter { it.name.startsWith(PREFIX) && it.name.endsWith(".merge") }
+    private fun storedFiles(): List<File> {
+        if (!directory.exists()) return emptyList()
+        return directory.listFiles()?.asList() ?: throw IOException("Cannot list the lyrics directory")
+    }
+
+    private fun journals(importsOnly: Boolean = false): List<Journal> = storedFiles()
+        .filter { file ->
+            file.name.endsWith(".merge") && (file.name.startsWith(IMPORT_PREFIX) ||
+                !importsOnly && file.name.startsWith(ADJUSTMENT_PREFIX))
+        }
         .map(::decode)
         .sortedBy(Journal::order)
 
-    private fun files(trackId: Long): List<File> = directory.listFiles().orEmpty().filter {
+    private fun files(trackId: Long): List<File> = storedFiles().filter {
         it.name.startsWith("$trackId.") && it.name.endsWith(SUFFIX) &&
             KEY.matches(it.name.substringAfter('.').removeSuffix(SUFFIX))
     }
 
-    private fun target(trackId: Long, key: String) = File(directory, "$trackId.$key$SUFFIX")
+    private fun target(trackId: Long, key: String): File =
+        if (key == IMPORT) File(directory, "$trackId.lrc") else File(directory, "$trackId.$key$SUFFIX")
 
     private fun encode(journal: Journal): ByteArray = ByteArrayOutputStream().use { bytes ->
         DataOutputStream(bytes).use { output ->
-            output.writeInt(1)
+            output.writeInt(if (journal.file.name.startsWith(IMPORT_PREFIX)) 2 else 1)
             output.writeLong(journal.order)
             output.writeLong(journal.from)
             output.writeLong(journal.into)
@@ -143,19 +156,25 @@ internal class LyricsAdjustmentMerges(
         val bytes = file.inputStream().use { it.readAtMost(MAX_JOURNAL_BYTES + 1) }
         if (bytes.size > MAX_JOURNAL_BYTES) throw IOException("Oversized lyrics adjustment merge journal")
         return DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-            if (input.readInt() != 1) throw IOException("Unknown lyrics adjustment merge journal")
+            val includesImport = file.name.startsWith(IMPORT_PREFIX)
+            val version = input.readInt()
+            val expectedVersion = if (includesImport) 2 else 1
+            if (version != expectedVersion) throw IOException("Unknown lyrics merge journal")
             val order = input.readLong()
             val from = input.readLong()
             val into = input.readLong()
             val count = input.readInt()
-            if (order <= 0 || from <= 0 || into <= 0 || from == into || count < 0 || count > bytes.size / 67) {
+            // Every adjustment entry occupies 67 bytes. A v2 record has one shorter entry for the import.
+            val maxEntries = bytes.size / 67 + if (includesImport) 1 else 0
+            if (order <= 0 || from <= 0 || into <= 0 || from == into || count !in 0..maxEntries) {
                 throw IOException("Invalid lyrics adjustment merge journal")
             }
             val entries = List(count) {
                 val key = input.readUTF()
-                if (!KEY.matches(key)) throw IOException("Invalid lyrics adjustment content key")
+                if (!KEY.matches(key) && !(includesImport && key == IMPORT)) throw IOException("Invalid lyrics adjustment content key")
                 Entry(key, input.readBoolean())
             }
+            if (includesImport && entries.count { it.key == IMPORT } != 1) throw IOException("Invalid import merge journal")
             if (input.available() != 0) throw IOException("Trailing lyrics adjustment merge data")
             Journal(order, from, into, entries, file)
         }
@@ -173,7 +192,10 @@ internal class LyricsAdjustmentMerges(
     private data class Journal(val order: Long, val from: Long, val into: Long, val entries: List<Entry>, val file: File)
 
     private companion object {
-        const val PREFIX = ".adjustment-merge-"
+        // Keep v1 adjustment-only records readable. Their cleanup can never remove an imported file.
+        const val ADJUSTMENT_PREFIX = ".adjustment-merge-"
+        const val IMPORT_PREFIX = ".lyrics-merge-"
+        const val IMPORT = "lrc"
         const val SUFFIX = ".adjustment"
         const val MAX_JOURNAL_BYTES = 512 * 1024
         val KEY = Regex("[0-9a-f]{64}")

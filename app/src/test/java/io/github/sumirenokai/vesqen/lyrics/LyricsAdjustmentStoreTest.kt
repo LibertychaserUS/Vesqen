@@ -266,7 +266,7 @@ class LyricsAdjustmentStoreTest {
     fun journalWriteFailureLeavesImportedLyricsAndCorrectionsUntouched() {
         store.import(10, "[00:01.00]one".toByteArray(), store.generation())
         adjust(10, LyricsAdjustmentAction.ADVANCE)
-        val obstruction = File(directory, ".adjustment-merge-00000000000000000001-10-20.merge.tmp")
+        val obstruction = File(directory, ".lyrics-merge-00000000000000000001-10-20.merge.tmp")
         assertTrue(obstruction.mkdir())
         File(obstruction, "occupied").writeText("keep")
         var failed = false
@@ -311,6 +311,8 @@ class LyricsAdjustmentStoreTest {
             if (committed) store.mergeCommitted(10, 20) else store.mergeRolledBack(10, 20)
 
             assertTrue(journal.exists())
+            assertEquals(LyricsAdjustmentResult.FAILED, adjust(20, LyricsAdjustmentAction.DELAY))
+            assertEquals(LyricsAdjustmentResult.APPLIED, adjust(30, LyricsAdjustmentAction.DELAY))
             val failure = assertThrows(IOException::class.java) { store.prepareMerge(20, 30) }
             assertTrue(failure.cause is IOException)
             store.prepareMerge(30, 40)
@@ -323,6 +325,29 @@ class LyricsAdjustmentStoreTest {
             assertFalse(journal.exists())
             assertEquals(LyricsAdjustmentResult.APPLIED, adjust(owner, LyricsAdjustmentAction.RESET))
         }
+    }
+
+    @Test
+    fun anExistingVersionOneOffsetJournalIsRecoveredWithoutTouchingTheImport() {
+        store.import(20, "[00:01.00]survivor".toByteArray(), 0)
+        val journal = File(directory, ".adjustment-merge-00000000000000000001-10-20.merge")
+        java.io.DataOutputStream(journal.outputStream()).use {
+            it.writeInt(1)
+            it.writeLong(1)
+            it.writeLong(10)
+            it.writeLong(20)
+            it.writeInt(1)
+            it.writeUTF(content)
+            it.writeBoolean(false)
+        }
+        File(directory, "20.$content.adjustment").writeText("500")
+
+        val reopened = LyricsStore(directory)
+        reopened.recoverMerges { it == 10L || it == 20L }
+        assertEquals(500L, reopened.userAdvance(10, content))
+        assertEquals(0L, reopened.userAdvance(20, content))
+        assertEquals("[00:01.00]survivor", reopened.read(20)!!.decodeToString())
+        assertFalse(journal.exists())
     }
 
     @Test
