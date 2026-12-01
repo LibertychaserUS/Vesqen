@@ -13,6 +13,8 @@ data class DirectUsbFailure(val reason: Reason, val detail: String) {
         SAMPLE_RATE_UNSUPPORTED,
         USB_ENGINE_UNAVAILABLE,
         USB_TRANSFER_FAILED,
+        /** The old takeover record cannot safely identify which interfaces to recover on this connection. */
+        RECOVERY_RECONNECT,
         /** An asynchronous DAC's feedback endpoint sent no usable value for too long (#284). */
         FEEDBACK_TIMEOUT,
         /** As above, and what it did send lay outside the range Linux accepts. */
@@ -98,7 +100,13 @@ abstract class TakeoverMarkerStore {
     }
 
     @Synchronized
-    fun isOccupied(): Boolean = held || hasPendingRecovery()
+    fun isOccupied(): Boolean = held || recoveryRecord() != null
+
+    /** Retire this disconnected device's saved settings even when playback is never requested again. */
+    @Synchronized
+    fun onDeviceDetached(device: UsbDeviceIdentity) {
+        if (!held && read()?.device == device && !hasPendingRecovery()) clear()
+    }
 
     /**
      * One store owns the marker for the application's lifetime, across service instances. Returns the

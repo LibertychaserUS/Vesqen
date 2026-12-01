@@ -21,23 +21,24 @@ class UsbTakeoverRecovery(
             return CleanupRecord(listOf(CleanupStep("recovery ownership", false)))
         }
         val claimed = mutableListOf<Int>()
-        fun matches(function: UacFunction): Boolean =
-            (function.version == UacVersion.UAC1 || function.version == UacVersion.UAC2) &&
-                function.streamingInterfaces.isNotEmpty() &&
-                (marker.controlInterface == null || function.controlInterface == marker.controlInterface)
-
         val configurationMatches = if (marker.configurationValue != null) {
             marker.configurationValue == link.configurationValue
         } else {
             // An older marker can recover only an unambiguous function across configurations.
-            legacyFunctions.count(::matches) == 1
+            legacyFunctions.count(marker::matchesAudioFunction) == 1
         }
-        val function = functions.singleOrNull(::matches)?.takeIf { configurationMatches && attempt(link::isConfigurationActive) }
+        val function = functions.singleOrNull(marker::matchesAudioFunction)
+            ?.takeIf { configurationMatches && attempt(link::isConfigurationActive) }
         var complete = function != null
         var settingsRestored = marker.volumeBefore == null
         try {
             if (function == null) {
-                steps += CleanupStep("saved audio function identified", false)
+                val reason = if (marker.configurationValue == null) {
+                    DirectUsbFailure.Reason.RECOVERY_RECONNECT
+                } else {
+                    DirectUsbFailure.Reason.USB_TRANSFER_FAILED
+                }
+                steps += CleanupStep("saved audio function identified", false, reason)
             } else {
                 val interfaces = (listOf(function.controlInterface) + function.streamingInterfaces.map { it.interfaceNumber }).distinct()
                 for (number in interfaces) {
@@ -86,3 +87,11 @@ class UsbTakeoverRecovery(
         false
     }
 }
+
+internal fun TakeoverMarker.matchesAudioFunction(function: UacFunction): Boolean =
+    (function.version == UacVersion.UAC1 || function.version == UacVersion.UAC2) && function.streamingInterfaces.isNotEmpty() &&
+        (controlInterface == null || function.controlInterface == controlInterface) &&
+        (configurationValue != null || (volumeBefore == null && volumeUnitId == null) || function.featureUnits.any {
+            (volumeUnitId == null || it.id == volumeUnitId) &&
+                it.masterVolume != UacControlAccess.ABSENT && it.masterVolume != UacControlAccess.READ_ONLY
+        })

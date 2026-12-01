@@ -17,8 +17,9 @@ class UsbLinkTest {
     }
 
     @Test
-    fun `GET_CONFIGURATION refuses an unconfigured device or a failed read`() {
-        for (result in listOf(-1, 0, 1)) {
+    fun `GET_CONFIGURATION distinguishes an unconfigured device from a failed read`() {
+        assertEquals(0, UsbControlTransfer { _, _, _, _, _, _, _ -> 1 }.readConfigurationValue())
+        for (result in listOf(-1, 0)) {
             val control = UsbControlTransfer { _, _, _, _, _, _, _ -> result }
             assertNull(control.readConfigurationValue())
         }

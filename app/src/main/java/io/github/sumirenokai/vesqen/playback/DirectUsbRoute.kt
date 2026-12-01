@@ -45,6 +45,7 @@ import io.github.sumirenokai.vesqen.usb.session.CleanupRecord
 import io.github.sumirenokai.vesqen.usb.session.UsbTakeoverRecovery
 import io.github.sumirenokai.vesqen.usb.session.UsbPlaybackVolume
 import io.github.sumirenokai.vesqen.usb.session.activeUsbConfiguration
+import io.github.sumirenokai.vesqen.usb.session.legacyRecoveryFallback
 import io.github.sumirenokai.vesqen.usb.session.playbackVolume
 import io.github.sumirenokai.vesqen.usb.session.UsbDeviceIdentity
 import java.util.concurrent.Executors
@@ -400,6 +401,8 @@ internal class AndroidDirectUsbRoute(
     private val detachReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val detached = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
+            val identity = detached.identity()
+            control.execute { markers.onDeviceDetached(identity) }
             if (detached.deviceId == prepared?.device?.deviceId) {
                 volumeMemory.forgetConnection()
                 session?.onDeviceDetached()
@@ -485,26 +488,34 @@ internal class AndroidDirectUsbRoute(
         }
         val connection = usbManager.openDevice(device)
             ?: return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.open_failed")
-        val (parsed, configuration) = try {
-            connection.rawDescriptors?.let(UacDescriptorParser::parse) to device.activeUsbConfiguration(connection)
-        } catch (_: SecurityException) {
-            connection.close()
-            return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.permission_required")
-        } catch (_: IllegalStateException) {
-            connection.close()
-            return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed")
+        var recoveryOwnsConnection = false
+        try {
+            val unidentified = if (marker.configurationValue == null) {
+                DirectUsbFailure.Reason.RECOVERY_RECONNECT.decisionCode()
+            } else {
+                "direct_usb.descriptors_refused"
+            }
+            val parsed = connection.rawDescriptors?.let(UacDescriptorParser::parse)
+            val topology = (parsed as? UacParseResult.Parsed)?.topology
+                ?: return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, unidentified)
+            val fallback = device.legacyRecoveryFallback(topology, marker)
+            val configuration = device.activeUsbConfiguration(connection, fallback)
+            val active = configuration?.let { topology.forConfiguration(it.id) }
+            if (configuration == null || active == null) {
+                return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, unidentified)
+            }
+            val link = AndroidUsbLink(device, connection, configuration, legacyRecoveryFallback = fallback)
+            recoveryOwnsConnection = true
+            val result = UsbTakeoverRecovery(marker.device, link, active.functions, markers, legacyFunctions = topology.functions)
+                .recover().toRecoveryResult()
+            // The exclusively numbered function can still be inactive. A refused claim keeps its
+            // exact cleanup evidence and lets the listener know how to retire the old connection.
+            return if (marker.configurationValue == null && result.code == DirectUsbFailure.Reason.USB_TRANSFER_FAILED.decisionCode()) {
+                result.copy(code = DirectUsbFailure.Reason.RECOVERY_RECONNECT.decisionCode())
+            } else result
+        } finally {
+            if (!recoveryOwnsConnection) connection.close()
         }
-        val topology = (parsed as? UacParseResult.Parsed)?.topology
-        val active = configuration?.let { topology?.forConfiguration(it.id) }
-        if (topology == null || configuration == null || active == null) {
-            connection.close()
-            return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.descriptors_refused")
-        }
-        val record = UsbTakeoverRecovery(
-            marker.device, AndroidUsbLink(device, connection, configuration), active.functions, markers,
-            legacyFunctions = topology.functions,
-        ).recover()
-        return record.toRecoveryResult()
     }
 
     override fun hasUsbAudioDevice(): Boolean = usbManager.deviceList.values.any(UsbDevice::isUsbAudioDevice)
@@ -892,6 +903,7 @@ internal fun DirectUsbFailure.toStrictFailure(): Pair<UsbOutputFailure, String> 
     DirectUsbFailure.Reason.SAMPLE_RATE_READBACK_MISMATCH,
     DirectUsbFailure.Reason.USB_ENGINE_UNAVAILABLE,
     DirectUsbFailure.Reason.USB_TRANSFER_FAILED,
+    DirectUsbFailure.Reason.RECOVERY_RECONNECT,
     DirectUsbFailure.Reason.FEEDBACK_TIMEOUT,
     DirectUsbFailure.Reason.FEEDBACK_OUT_OF_RANGE,
     DirectUsbFailure.Reason.USB_PERMISSION_REVOKED,
