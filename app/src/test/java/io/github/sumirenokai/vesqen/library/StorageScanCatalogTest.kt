@@ -7,6 +7,8 @@ import android.os.Environment
 import android.os.Process
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import io.github.sumirenokai.vesqen.lyrics.LyricsImportResult
+import io.github.sumirenokai.vesqen.lyrics.LyricsStore
 import io.github.sumirenokai.vesqen.playback.PcmFiles
 import io.github.sumirenokai.vesqen.ui.components.folderStorageLabel
 import java.io.File
@@ -245,6 +247,41 @@ class StorageScanCatalogTest {
     }
 
     @Test
+    fun `a favorite keeps its ID when renamed beside an excluded copy`() = withStore { store ->
+        val root = temporary.newFolder("mounted")
+        val pcm = PcmFiles.wavBytes(IntArray(882), 44_100, 16, 2)
+        val modified = 1_700_000_000_000L
+        val oldFiles = listOf("Music/Song.wav", "Ringtones/Song.wav").map { path ->
+            val listed = storageSong(path, root = root.path)
+            listed.file.parentFile?.mkdirs()
+            listed.file.writeBytes(pcm)
+            assertTrue(listed.file.setLastModified(modified))
+            listed.copy(lastModifiedMs = modified, sizeBytes = pcm.size.toLong())
+        }
+        scanStorage(store, *oldFiles.toTypedArray(), isPlayable = { _, _ -> true })
+        val original = store.readTracks(listOf(LibrarySourceId.STORAGE))
+            .single { it.contentUri == Uri.fromFile(oldFiles.first().file).toString() }
+        store.setFavorite(original.id, true)
+        val playlist = requireNotNull(store.createPlaylist("Favorites"))
+        store.addTrackToPlaylist(playlist, original.id)
+
+        val scan = storageScan(root).apply { setEnabled(true) }
+        AndroidLibraryCatalog(context, store, folderGrants = { emptyList() }, storageScan = scan).use { catalog ->
+            runBlocking { catalog.refresh(includeDeviceLibrary = false) {} }
+            val renamed = File(root, "Music/Song2.wav")
+            assertTrue(oldFiles.first().file.renameTo(renamed))
+            val result = runBlocking { catalog.refresh(includeDeviceLibrary = false) {} }
+
+            assertEquals(LibrarySourceScanStatus.COMPLETED, result.sourceResults.single().status)
+            val visible = result.snapshot.tracks.single()
+            assertEquals(Uri.fromFile(renamed).toString(), visible.contentUri)
+            assertEquals(original.id, visible.id)
+            assertTrue(visible.isFavorite)
+            assertEquals(listOf(original.id), store.readPlaylists().single().trackIds)
+        }
+    }
+
+    @Test
     fun `an unmounted card retains its favorite when the same recording appears on the phone`() = withStore { store ->
         val card = storageSong("Music/Dawn.flac", volume = "1a2b-3c4d", root = "/storage/1A2B-3C4D")
         val phone = storageSong("Music/Dawn.flac")
@@ -413,6 +450,41 @@ class StorageScanCatalogTest {
                 assertEquals("files visible after removing the only eligible source", 0, catalog.snapshot(false).tracks.size)
             }
         }
+    }
+
+    @Test
+    fun `an excluded recording can recover its imported lyrics by adding the folder`() = withStore { store ->
+        val root = temporary.newFolder("mounted")
+        val recording = File(root, "Recordings/Custom.wav").apply {
+            parentFile.mkdirs()
+            writeBytes(PcmFiles.wavBytes(IntArray(882), 44_100, 16, 2))
+        }
+        val old = storageSong("Recordings/Custom.wav", root = root.path).copy(
+            lastModifiedMs = recording.lastModified(), sizeBytes = recording.length(),
+        )
+        scanStorage(store, old, isPlayable = { _, _ -> true })
+        val trackId = store.readTracks(listOf(LibrarySourceId.STORAGE)).single().id
+        val lyrics = LyricsStore(temporary.newFolder("imports"))
+        val text = "[00:01.00]An imported line".toByteArray()
+        assertEquals(LyricsImportResult.IMPORTED, lyrics.import(trackId, text, lyrics.generation()))
+        val scan = storageScan(root).apply { setEnabled(true) }
+        AndroidLibraryCatalog(context, store, folderGrants = { emptyList() }, storageScan = scan).use { catalog ->
+            val result = runBlocking { catalog.refresh(includeDeviceLibrary = false) {} }
+            assertEquals(LibrarySourceScanStatus.COMPLETED, result.sourceResults.single().status)
+            assertTrue(result.snapshot.tracks.isEmpty())
+            assertEquals(0, store.readSources().single { it.id == LibrarySourceId.STORAGE }.trackCount)
+            lyrics.sweep(runBlocking { catalog.readTrackIdsForSweep() }, lyrics.generation())
+            assertTrue(text.contentEquals(lyrics.read(trackId)))
+        }
+        val folder = addFolder(store, "primary:Recordings")
+        val source = store.beginSourceScan(folder)
+        val documentId = "primary:Recordings/Custom.wav"
+        store.writeSourceTrack(source, documentId, old.locationKey, store.readLocationOwners(folder) { _, _ -> true }) {
+            folderSong(folder, documentId, "Custom")
+        }
+        store.completeSourceScan(source)
+        assertEquals(trackId, store.readTracks(listOf(folder)).single().id)
+        assertTrue(text.contentEquals(lyrics.read(trackId)))
     }
 
     private fun storageScan(root: File) = StorageScan(
