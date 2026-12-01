@@ -41,6 +41,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.ui.theme.VesqenTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -87,6 +89,21 @@ class LibraryAlphabetIndexTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
         assertEquals(50, listState.firstVisibleItemIndex)
+    }
+
+    /** #416 L-4: the picker's 27 rows outgrow the dialog, so its cut edge is marked like a dialog body's. */
+    @Test
+    fun theLetterPickerMarksTheEdgeMoreLettersLiePast() {
+        setIndex()
+        compose.onNodeWithTag("vesqen.library.alphabet").performSemanticsAction(SemanticsActions.OnClick)
+        val picker = compose.onNode(hasScrollToNodeAction() and pickerList and SemanticsMatcher.keyIsDefined(ScrollEdgeHintsKey))
+        fun hints() = picker.fetchSemanticsNode().config[ScrollEdgeHintsKey]
+        assertFalse("Nothing lies above A", hints().atStart())
+        assertTrue("The bottom edge is marked while more letters follow", hints().atEnd())
+
+        picker.performScrollToNode(hasText("#"))
+        assertFalse("The mark goes once # shows", hints().atEnd())
+        assertTrue("The top edge is marked instead", hints().atStart())
     }
 
     @OptIn(ExperimentalTestApi::class)
