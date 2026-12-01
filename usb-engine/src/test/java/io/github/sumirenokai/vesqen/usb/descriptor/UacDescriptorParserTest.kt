@@ -105,6 +105,23 @@ class UacDescriptorParserTest {
     }
 
     @Test
+    fun `a malformed or truncated rate control descriptor is refused at each supported placement`() {
+        val beforeEndpoints = uac1With(endpoints = byteArrayOf())
+        val afterData = beforeEndpoints + NAMES_FEEDBACK
+        val afterFeedback = afterData + endpoint(0x81, ISO_FEEDBACK, 3, 1, refresh = 5, synchAddress = 0)
+        val valid = classEndpoint(1, 0, 0, 0)
+
+        for (prefix in listOf(beforeEndpoints, afterData, afterFeedback)) {
+            val shortLayout = classEndpoint(1) + endpoint(0x02, ISO_ADAPTIVE, 192, 1)
+            for (suffix in listOf(shortLayout, valid.copyOf(valid.size - 1))) {
+                val result = UacDescriptorParser.parse(prefix + suffix)
+                assertTrue(result is UacParseResult.Malformed)
+                assertEquals(prefix.size, (result as UacParseResult.Malformed).offset)
+            }
+        }
+    }
+
+    @Test
     fun `uac1 volume is present but whether it can be written stays unknown`() {
         val unit = parsed(uac1Device()).functions.single().featureUnitsAfter(1).single()
 

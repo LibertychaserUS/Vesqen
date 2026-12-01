@@ -1,6 +1,6 @@
 # M7 架构设计：Vesqen 自有 USB 输出
 
-2026-11-02 首版，同日按[架构审查](M7_USB_ARCHITECTURE_REVIEW.md)和[二次审查](M7_USB_ARCHITECTURE_REVIEW_2.md)修订。阶段、决定和验收见 [M7 开发清单](M7_IMPLEMENTATION_PLAN.md)，范围以 [PRD 的 M7 章节](PRD.md) 为准。本文是开工前的设计，目前没有对应代码。标为"待实测"的内容由捕获测试、M7-1 和 M7-2 验证；实测结论与本文不符时，先更新本文，再继续实现。
+2026-11-02 首版，同日按[架构审查](M7_USB_ARCHITECTURE_REVIEW.md)和[二次审查](M7_USB_ARCHITECTURE_REVIEW_2.md)修订。阶段、决定和验收见 [M7 开发清单](M7_IMPLEMENTATION_PLAN.md)，范围以 [PRD 的 M7 章节](PRD.md) 为准。自有 USB 输出已在 `:usb-engine` 和 `:app` 中实现。各阶段的实测范围见 [M7 设备验收](M7_DEVICE_ACCEPTANCE.md)。
 
 ## 设计约束
 
@@ -56,7 +56,7 @@ flowchart TD
 | `UsbOutputStrategyResolver` | `:app`，修改 | 纯策略判断。结果增加路径：官方通道或自有输出。 |
 | `UsbOutputCoordinator` | `:app`，修改 | 模式、generation、统一判定、状态发布和失败关闭。自有路径的细节委托给 `DirectUsbSession`，不继续把逻辑堆入这个类。修改前先补单元测试（M7-0）。 |
 | `DirectUsbAudioOutput` | `:app`，新增 | 实现 Media3 的 `AudioOutput`。 |
-| `ExactPcmConverter` | `:app`，新增 | 转换和校验。官方路径的修复（#71 2026-10-23）也使用它。 |
+| `ExactPcmConverter` | `:usb-engine` 的 `usb/pcm` 包 | 自有输出对 PCM 样本做精确转换和校验。 |
 | `UsbAttachActivity` | `:app`，新增 | 接收系统的 USB 插入事件（D8），不显示界面。 |
 | `UacDescriptorParser` | `:usb-engine`，新增 | 把原始描述符解析为静态能力 `UsbAudioTopology`。纯函数，不依赖 Android。 |
 | `UacControlClient` | `:usb-engine`，新增 | UAC1 和 UAC2 各自的时钟、音量控制请求，带边界检查和超时。经小型接口访问 USB，可以用假实现测试。 |
@@ -538,6 +538,7 @@ usb-engine/
   build.gradle.kts              Android 库、CMake、固定 ndkVersion
   src/main/java/.../usb/
     descriptor/                 UacDescriptorParser、UsbAudioTopology
+    pcm/                        ExactPcmConverter
     control/                    UacControlClient
     plan/                       StreamingPlanner、StreamingPlan
     session/                    DirectUsbSession、清理记录
@@ -550,7 +551,6 @@ usb-engine/
   src/test/                     JVM 测试和描述符样本
 app/src/main/java/.../playback/
   DirectUsbAudioOutput.kt       新增
-  ExactPcmConverter.kt          新增
   UsbAttachActivity.kt          新增
   StrictPcmAudioSink.kt         新增（D9）
   UsbOutputCoordinator.kt       修改
