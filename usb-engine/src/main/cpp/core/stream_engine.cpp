@@ -302,6 +302,8 @@ bool StreamEngine::submitOne(IsoUrb& urb) {
         failSubmit(error);
         return false;
     }
+    // Only an accepted URB contributes to the media clock's submission bound.
+    stats_[kStatMediaFramesSubmitted].store(urb.packets[urb.packetCount - 1].mediaEndFrame, std::memory_order_release);
     urb.inFlight = true;
     urb.discarded = false;
     ++inFlight_;
@@ -370,6 +372,7 @@ void StreamEngine::discardInFlight(std::vector<IsoUrb>& urbs) {
 void StreamEngine::fill(IsoUrb& urb) {
     const auto frameBytes = static_cast<size_t>(config_.frameBytes);
     const bool running = running_.load(std::memory_order_acquire);
+    int64_t mediaEndFrame = stats_[kStatMediaFramesSubmitted].load(std::memory_order_relaxed);
     uint8_t* out = urb.data;
     for (uint32_t i = 0; i < urb.packetCount; ++i) {
         const auto frames = static_cast<size_t>(schedule_.nextFrames());
@@ -384,8 +387,8 @@ void StreamEngine::fill(IsoUrb& urb) {
         out += packet.length;
 
         if (media > 0) mediaStarted_ = true;
-        const auto count = static_cast<int64_t>(media);
-        packet.mediaEndFrame = stats_[kStatMediaFramesSubmitted].fetch_add(count, std::memory_order_release) + count;
+        mediaEndFrame += static_cast<int64_t>(media);
+        packet.mediaEndFrame = mediaEndFrame;
         add(kStatSilenceFramesInserted, static_cast<int64_t>(frames - media));
         if (media == frames) {
             inUnderrun_ = false;
