@@ -3,6 +3,7 @@ package io.github.sumirenokai.vesqen.playback
 import android.content.Context
 import android.content.Intent
 import android.hardware.usb.UsbConfiguration
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
@@ -163,6 +164,12 @@ class LegacyUsbRecoveryTest {
         val before = prefs.all
         val other = Shadow.newInstanceOf(UsbDevice::class.java)
         ReflectionHelpers.setField(other, "mName", "/dev/bus/usb/002/017")
+        val hid = Shadow.newInstanceOf(UsbInterface::class.java)
+        ReflectionHelpers.setField(hid, "mClass", UsbConstants.USB_CLASS_HID)
+        val configuration = Shadow.newInstanceOf(UsbConfiguration::class.java)
+        ReflectionHelpers.setField(configuration, "mId", 1)
+        ReflectionHelpers.setField(configuration, "mInterfaces", arrayOf(hid))
+        ReflectionHelpers.setField(other, "mConfigurations", arrayOf(configuration))
         shadowOf(manager).addOrUpdateUsbDevice(other, true)
         shadowOf(manager).removeUsbDevice(other)
         notifyDetached(other)
