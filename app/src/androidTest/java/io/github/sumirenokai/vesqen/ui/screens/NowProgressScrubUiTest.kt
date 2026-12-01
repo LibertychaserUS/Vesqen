@@ -3,10 +3,17 @@ package io.github.sumirenokai.vesqen.ui.screens
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composer
+import androidx.compose.runtime.CompositionTracer
+import androidx.compose.runtime.InternalComposeTracingApi
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,11 +49,12 @@ class NowProgressScrubUiTest {
         queueSize = 2,
     )
 
-    private fun setNow() = compose.setContent {
+    private fun setNow(playbackPosition: State<Long>? = null) = compose.setContent {
         VesqenTheme(darkTheme = false) {
             Box(Modifier.size(360.dp, 720.dp)) {
                 NowScreen(
                     snapshot = snapshot,
+                    playbackPosition = playbackPosition,
                     currentTrack = null,
                     artworkTrack = null,
                     onBackToLibrary = {},
@@ -97,6 +105,57 @@ class NowProgressScrubUiTest {
         compose.onNodeWithTag("vesqen.now.progress").performTouchInput { click(center) }
         compose.waitForIdle()
         assertEquals(listOf("a"), seeks.map { it.second })
+    }
+
+    @Test
+    fun progressReportsDoNotOverwriteAnActiveDrag() {
+        val position = mutableLongStateOf(10_000L)
+        setNow(position)
+        dragToTheMiddleThen { compose.runOnIdle { position.longValue = 11_000 } }
+
+        val (target, entry) = seeks.single()
+        assertTrue("Seek $target is near the middle", target in 80_000L..120_000L)
+        assertEquals("a", entry)
+    }
+
+    @OptIn(InternalComposeTracingApi::class)
+    @Test
+    fun progressReportsRecomposeTheSliderWithoutRecomposingNowControls() {
+        val position = mutableLongStateOf(10_000L)
+        val staticControls = listOf("NowScreen", "NowTopBar", "NowTransport", "NowLinerNotes")
+        val counts = mutableMapOf<String, Int>()
+        val tracer = object : CompositionTracer {
+            override fun isTraceInProgress() = true
+            override fun traceEventStart(key: Int, dirty1: Int, dirty2: Int, info: String) {
+                val name = info.substringBefore(" (").substringAfterLast('.')
+                if (name == "PlaybackProgress" || name in staticControls) {
+                    counts[name] = counts.getOrDefault(name, 0) + 1
+                }
+            }
+            override fun traceEventEnd() = Unit
+        }
+        compose.runOnUiThread { Composer.setTracer(tracer) }
+        try {
+            setNow(position)
+            compose.runOnIdle {
+                for (name in staticControls + "PlaybackProgress") {
+                    assertTrue("Missing initial composition trace for $name", counts.getOrDefault(name, 0) > 0)
+                }
+                counts.clear()
+            }
+            val slider = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+            for (tick in listOf(10_500L, 11_000L, 11_500L)) {
+                compose.runOnIdle { position.longValue = tick }
+                val shown = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+                assertEquals(tick.toFloat(), shown, 0f)
+            }
+            compose.runOnIdle {
+                assertTrue("Slider did not recompose: $counts", counts.getOrDefault("PlaybackProgress", 0) >= 3)
+                for (name in staticControls) assertEquals("Unexpected trace events: $counts", 0, counts.getOrDefault(name, 0))
+            }
+        } finally {
+            compose.runOnUiThread { Composer.setTracer(null) }
+        }
     }
 
     @Test

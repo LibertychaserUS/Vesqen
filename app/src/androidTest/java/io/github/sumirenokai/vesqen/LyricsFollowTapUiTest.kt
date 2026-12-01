@@ -2,9 +2,7 @@ package io.github.sumirenokai.vesqen
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -28,7 +26,7 @@ class LyricsFollowTapUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var covers = 0
-    private var position by mutableLongStateOf(0L)
+    private val position = mutableLongStateOf(0L)
     private val lyrics = TrackLyrics.Found(
         LyricsSource.SameNameFile,
         Lyrics.Synced(List(40) { LyricLine(it * 5_000L, "Line number $it") }),
@@ -40,7 +38,7 @@ class LyricsFollowTapUiTest {
             VesqenTheme {
                 NowLyricsPane(
                     lyrics = lyrics,
-                    positionMs = position,
+                    playbackPosition = position,
                     durationMs = 200_000,
                     isPlaying = false,
                     canSeek = true,
@@ -63,7 +61,7 @@ class LyricsFollowTapUiTest {
 
     private fun startFollowing() {
         compose.mainClock.autoAdvance = false
-        position = 50_000L
+        position.longValue = 50_000L
         frames(4)
     }
 
