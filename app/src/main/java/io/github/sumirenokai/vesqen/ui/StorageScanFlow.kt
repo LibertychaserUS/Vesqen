@@ -12,10 +12,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +39,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.library.StorageScan
 import io.github.sumirenokai.vesqen.library.StorageScanAccess
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 
 /** #249: the GitHub build's whole-storage scan, for Settings and the Library; null in the Play build. */
 internal val LocalStorageScan = staticCompositionLocalOf<StorageScan?> { null }
@@ -220,7 +218,7 @@ private fun StorageScanDialogFrame(
         modifier = Modifier.testTag(tag),
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(body) } },
+        text = { ScrollableDialogBody { Text(body) } },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.confirm")) { Text(confirmLabel) }
         },
@@ -231,6 +229,19 @@ private fun StorageScanDialogFrame(
         },
     )
 }
+
+/**
+ * What a withdrawn permission is called (#363 S5). Android 9 and 10 have no "All files access": the
+ * scan reads shared storage with the storage permission there.
+ */
+@StringRes
+internal fun storageScanPermissionOffText(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+    if (sdkInt >= Build.VERSION_CODES.R) R.string.settings_full_scan_permission_off else R.string.settings_full_scan_storage_permission_off
+
+/** The music sources sheet's line for the same state; see [storageScanPermissionOffText]. */
+@StringRes
+internal fun storageScanNeedsPermissionText(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+    if (sdkInt >= Build.VERSION_CODES.R) R.string.library_full_scan_needs_permission else R.string.library_full_scan_needs_storage_permission
 
 /**
  * Android 11 and later: Vesqen's own switch for "All files access", or the list of apps where a phone
