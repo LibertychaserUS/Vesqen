@@ -66,8 +66,8 @@ fun UsageStatisticsScreen(usageStatistics: UsageStatistics, onBack: () -> Unit, 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.usage"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {

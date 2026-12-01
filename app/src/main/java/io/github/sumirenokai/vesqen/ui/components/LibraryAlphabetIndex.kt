@@ -7,7 +7,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -137,7 +139,13 @@ internal fun LibraryAlphabetIndex(sections: Map<String, Int>, listState: LazyLis
         AlertDialog(onDismissRequest = { showPicker = false },
             title = { Text(stringResource(R.string.jump_to_letter)) },
             text = {
-                androidx.compose.foundation.lazy.LazyColumn {
+                // #416 L-4: the 27 letters outgrow the dialog on a phone, so the list marks a cut
+                // edge as the dialog bodies do (ScrollableDialogBody).
+                val pickerState = rememberLazyListState()
+                androidx.compose.foundation.lazy.LazyColumn(
+                    modifier = Modifier.scrollEdgeFade(pickerState, Orientation.Vertical, length = VesqenSpacing.md, hairline = true),
+                    state = pickerState,
+                ) {
                     items(labels.size) { index ->
                         val label = labels[index]
                         TextButton(onClick = { touched = false; jump(label); showPicker = false }, enabled = label in sections, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label) }
