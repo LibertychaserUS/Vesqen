@@ -25,12 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +74,7 @@ import io.github.sumirenokai.vesqen.playback.dsdGainStep
 import io.github.sumirenokai.vesqen.ui.LocalScreenOffKeepAlive
 import io.github.sumirenokai.vesqen.ui.components.OutputStatusChip
 import io.github.sumirenokai.vesqen.ui.components.PaperDivider
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.openBackgroundPowerSettings
 import io.github.sumirenokai.vesqen.ui.theme.LocalVesqenColors
 import io.github.sumirenokai.vesqen.ui.theme.VesqenDataStyle
@@ -109,8 +108,8 @@ fun AudioOutputScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.audio-output"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {
@@ -435,7 +434,7 @@ private fun DirectUsbInformationRow() {
             onDismissRequest = { show = false },
             title = { Text(stringResource(R.string.usb_direct_intro_title)) },
             text = {
-                Text(stringResource(R.string.usb_direct_intro_body), modifier = Modifier.verticalScroll(rememberScrollState()))
+                ScrollableDialogBody { Text(stringResource(R.string.usb_direct_intro_body)) }
             },
             confirmButton = {
                 TextButton(onClick = { show = false }, modifier = Modifier.heightIn(min = 48.dp)) {

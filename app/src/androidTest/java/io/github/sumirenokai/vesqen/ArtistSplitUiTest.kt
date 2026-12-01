@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -30,11 +33,14 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sumirenokai.vesqen.library.ArtistSplitSettings
 import io.github.sumirenokai.vesqen.library.AudioTrack
@@ -190,12 +196,68 @@ class ArtistSplitUiTest {
         compose.onNodeWithTag("vesqen.settings.artist-kept-names").performClick()
         val minimum = with(compose.density) { 48.dp.toPx() }
         listOf("save", "restore").forEach { button ->
-            val bounds = compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.$button").assertIsDisplayed()
-                .fetchSemanticsNode().boundsInRoot
+            val node = compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.$button")
+            // Restore defaults sits under the field, in the body that scrolls (#416 L-6). Save stays
+            // in the dialog's button row, which has nothing to scroll.
+            if (button == "restore") node.performScrollTo()
+            val bounds = node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("$button is at least 48 dp tall", bounds.height >= minimum - 1f)
         }
         compose.onNodeWithTag("vesqen.settings.artist-kept-names.dialog.input").assertIsDisplayed()
     }
+
+    /**
+     * #416 L-6: Save, Restore defaults and Cancel did not fit one line at default text, so Save sat
+     * alone above the other two. Restore defaults now sits under the field.
+     *
+     * Where all three fit one line, as in Chinese, the old row already kept Cancel and Save together.
+     * So the test first checks where Restore defaults is, through tags the old dialog had as well:
+     * above Save's line, and its label on the field's start edge. The old dialog fails the first in
+     * any language.
+     */
+    @Test
+    fun aListDialogKeepsCancelAndSaveOnOneLineWithRestoreUnderTheField() {
+        compose.setContent {
+            VesqenTheme { ArtistSplitListDialog(ArtistSplitList.SEPARATORS, ArtistSplitSettings(), {}, onDismiss = {}) }
+        }
+        val tag = "vesqen.settings.artist-separators.dialog"
+        fun bounds(part: String) = compose.onNodeWithTag("$tag.$part").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val save = bounds("save")
+        val restore = bounds("restore")
+        val input = bounds("input")
+        assertTrue("Restore defaults (${restore.bottom}) sits above the line of Save (${save.top})", restore.bottom <= save.top)
+        assertTrue("Restore defaults sits under the field", restore.top >= input.bottom)
+        val label = restoreLabel(tag)
+        assertEquals("Restore defaults (${label.left}) starts on the field's edge (${input.left})", input.left.value, label.left.value, .5f)
+        assertTrue("Restore defaults keeps a 48 dp target", restore.height >= 48.dp - 0.5.dp)
+
+        val cancel = bounds("cancel")
+        assertEquals("Cancel and Save share a line", save.top.value, cancel.top.value, 1f)
+        assertTrue("Cancel comes before Save", cancel.right <= save.left)
+    }
+
+    /**
+     * #416 L-6: right to left, the field starts at its right edge, and Restore defaults hangs its
+     * padding past that edge instead, so its label still starts where the field does.
+     */
+    @Test
+    fun restoreDefaultsStartsOnTheFieldsEdgeRightToLeft() {
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                VesqenTheme { ArtistSplitListDialog(ArtistSplitList.SEPARATORS, ArtistSplitSettings(), {}, onDismiss = {}) }
+            }
+        }
+        val tag = "vesqen.settings.artist-separators.dialog"
+        val input = compose.onNodeWithTag("$tag.input").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val label = restoreLabel(tag)
+        assertEquals("Restore defaults (${label.right}) starts on the field's edge (${input.right})", input.right.value, label.right.value, .5f)
+    }
+
+    /** Restore defaults' label: the button's edge lies its padding further out (#416 L-6). */
+    private fun restoreLabel(tag: String) = compose.onNode(
+        hasText(context.getString(R.string.settings_artist_split_restore)) and hasAnyAncestor(hasTestTag("$tag.restore")),
+        useUnmergedTree = true,
+    ).assertIsDisplayed().getUnclippedBoundsInRoot()
 
     @Test
     fun anArtistPageThatASettingRemovedClosesAndLeavesBackToTheApp() {

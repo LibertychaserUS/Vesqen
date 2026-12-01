@@ -1,11 +1,8 @@
 package io.github.sumirenokai.vesqen.ui
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,6 +19,7 @@ import io.github.sumirenokai.vesqen.playback.PlaybackInterruptions
 import io.github.sumirenokai.vesqen.playback.PlaybackProblem
 import io.github.sumirenokai.vesqen.playback.UnplayableTrackSettings
 import io.github.sumirenokai.vesqen.playback.message
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 
 /** #344: what interrupted playback, written by the playback service. Null in screens tested alone. */
@@ -60,7 +58,7 @@ internal fun PlaybackProblemDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.playback_problem_title)) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            ScrollableDialogBody {
                 Text(
                     if (unplayable) {
                         stringResource(

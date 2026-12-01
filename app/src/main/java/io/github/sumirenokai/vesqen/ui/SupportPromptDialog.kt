@@ -1,11 +1,8 @@
 package io.github.sumirenokai.vesqen.ui
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.sumirenokai.vesqen.R
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 
 /**
@@ -40,7 +38,7 @@ internal fun SupportPromptDialog(
         onDismissRequest = onLater,
         title = { Text(stringResource(R.string.support_prompt_title)) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            ScrollableDialogBody {
                 Text(stringResource(R.string.support_prompt_body))
                 if (browserUnavailable) {
                     Spacer(Modifier.height(VesqenSpacing.sm))
