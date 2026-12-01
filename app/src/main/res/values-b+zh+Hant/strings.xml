@@ -132,6 +132,7 @@
     <string name="usb_failure_direct_volume">無法設定 %1$s 的音量。為避免以未知音量播放，嚴格輸出已停止。</string>
     <string name="usb_failure_direct_rate_set">%1$s 未切換至目前曲目所需的 %2$s。</string>
     <string name="usb_failure_direct_descriptors">無法讀取 %1$s 支援的音訊格式。</string>
+    <string name="usb_failure_direct_recovery_reconnect">無法安全恢復 USB DAC 原本的設定。請拔下 DAC，然後選擇系統輸出繼續播放。重新連接前，請檢查硬體音量。</string>
     <string name="usb_failure_direct_no_playback">%1$s 沒有可用於播放的音訊輸出介面。</string>
     <string name="usb_failure_direct_decoder_precision">本機解碼器輸出的精度低於原始檔案，因此嚴格輸出已停止。</string>
     <string name="usb_failure_direct_pcm_not_exact">解碼後的樣本無法精確還原為原始檔案的位元深度，因此嚴格輸出已停止。</string>

@@ -1,11 +1,13 @@
 package io.github.sumirenokai.vesqen.usb.engine
 
+import io.github.sumirenokai.vesqen.usb.descriptor.UacConfiguration
 import io.github.sumirenokai.vesqen.usb.descriptor.UacDescriptorParser
 import io.github.sumirenokai.vesqen.usb.descriptor.UacParseResult
 import io.github.sumirenokai.vesqen.usb.descriptor.UsbAudioTopology
 import io.github.sumirenokai.vesqen.usb.plan.StreamingRefusal
 import io.github.sumirenokai.vesqen.usb.plan.UsbBusSpeed
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,6 +38,22 @@ class StreamPreflightTest {
         assertEquals(UsbBusSpeed.FULL, ready.speed)
         assertEquals(1, ready.plan.alternateSetting)
         assertEquals(16, ready.plan.bitResolution)
+    }
+
+    @Test
+    fun preflightOnlyUsesTheActiveConfiguration() {
+        val single = jblFlip7()
+        val function = single.functions.single()
+        val secondFunction = function.copy(controlInterface = 3)
+        val multiple = single.copy(configurations = single.configurations + UacConfiguration(7, listOf(secondFunction)))
+        val active = checkNotNull(multiple.forConfiguration(7))
+        val speed = UsbStreamEngine.SpeedQuery.Answered(UsbBusSpeed.FULL)
+
+        val result = StreamPreflight.run(active, speed, 48_000, 16) as StreamPreflight.Ready
+        assertEquals(secondFunction, result.function)
+        assertNull(multiple.forConfiguration(0))
+        assertNull(multiple.forConfiguration(2))
+        assertNull(multiple.copy(configurations = multiple.configurations + active.configurations).forConfiguration(7))
     }
 
     @Test

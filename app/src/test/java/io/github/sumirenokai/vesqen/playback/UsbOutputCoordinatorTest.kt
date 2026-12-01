@@ -3076,8 +3076,8 @@ class UsbOutputCoordinatorTest {
 
     @Test
     @Config(shadows = [InspectionConnectionShadow::class])
-    fun `an inspected handle is adopted on main and released once on USB control`() {
-        withInspectionRoute(ready = true) { route, drainControl ->
+    fun `multi configuration inspection queries the DAC on USB control and delivers Ready on main`() {
+        withInspectionRoute(ready = true, multipleConfigurations = true) { route, drainControl ->
             var decision: DirectUsbInspection? = null
             route.inspect(SourcePcmFormat(48_000, 16, 2), { true }) {
                 assertSame(Looper.getMainLooper(), Looper.myLooper())
@@ -3089,6 +3089,7 @@ class UsbOutputCoordinatorTest {
             assertNull(decision)
             idle()
             assertTrue(decision is DirectUsbInspection.Ready)
+            assertEquals(1, InspectionConnectionShadow.configurationReads)
             assertEquals(0, InspectionConnectionShadow.closes)
             var released = false
             route.release { released = true }
@@ -3221,18 +3222,21 @@ class UsbOutputCoordinatorTest {
         }
     }
 
-    private fun withInspectionRoute(ready: Boolean = false, test: (AndroidDirectUsbRoute, () -> Unit) -> Unit) {
-        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678)
+    private fun withInspectionRoute(
+        ready: Boolean = false,
+        multipleConfigurations: Boolean = false,
+        test: (AndroidDirectUsbRoute, () -> Unit) -> Unit,
+    ) {
+        val configurationIds = if (multipleConfigurations) listOf(2, 1) else listOf(1)
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678, configurationIds = configurationIds)
         val memory = PreferencesDirectUsbVolumeMemory(context)
         assertTrue(memory.confirmIntroduction())
         val control = Executors.newSingleThreadScheduledExecutor()
         val worker = control.submit<Thread> { Thread.currentThread() }.get(5, TimeUnit.SECONDS)
         InspectionConnectionShadow.worker = worker
         InspectionConnectionShadow.closes = 0
-        InspectionConnectionShadow.descriptors = if (ready) {
-            File("../usb-engine/src/test/resources/descriptors/jbl-flip-7-0ecb-2107.hex")
-                .readLines().joinToString("").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        } else null
+        InspectionConnectionShadow.configurationReads = 0
+        InspectionConnectionShadow.descriptors = if (ready) inspectionDescriptors(multipleConfigurations) else null
         val route = AndroidDirectUsbRoute(context, PreferencesTakeoverMarkerStore(context), DirectUsbVolumeControl(), memory, control) {
             assertSame(worker, Thread.currentThread())
             UsbStreamEngine.SpeedQuery.Answered(UsbBusSpeed.FULL)
@@ -3256,6 +3260,20 @@ class UsbOutputCoordinatorTest {
             control.shutdown()
             assertTrue(control.awaitTermination(5, TimeUnit.SECONDS))
         }
+    }
+
+    private fun inspectionDescriptors(multipleConfigurations: Boolean): ByteArray {
+        val jbl = File("../usb-engine/src/test/resources/descriptors/jbl-flip-7-0ecb-2107.hex")
+            .readLines().joinToString("").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        if (!multipleConfigurations) return jbl
+        val device = jbl.copyOfRange(0, 18)
+        device[17] = 2 // bNumConfigurations
+        // Configuration 2 comes first and has only a vendor interface. Only configuration 1 can give Ready.
+        val vendorConfiguration = byteArrayOf(
+            9, 2, 18, 0, 1, 2, 0, 0x80.toByte(), 50,
+            9, 4, 0, 0, 0, 0xff.toByte(), 0, 0, 0,
+        )
+        return device + vendorConfiguration + jbl.copyOfRange(device.size, jbl.size)
     }
 
     @Test
@@ -3307,6 +3325,22 @@ class UsbOutputCoordinatorTest {
         assertEquals(original, restarted.acquire(original.device))
         assertTrue(restarted.finish(allReleased = true))
         assertTrue(context.getSharedPreferences("direct_usb_takeover", Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test
+    fun `a marker is read back with its saved USB configuration`() {
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678)
+        val device = context.getSystemService(UsbManager::class.java).deviceList.values.single()
+        val identity = UsbDeviceIdentity(device.deviceId, device.vendorId, device.productId)
+        val original = TakeoverMarker(identity, -2560, true, controlInterface = 1, configurationValue = 7)
+        assertTrue(PreferencesTakeoverMarkerStore(context).write(original))
+
+        val restarted = PreferencesTakeoverMarkerStore(context)
+        assertEquals(original, restarted.recoveryRecord())
+        assertNull(restarted.acquire(identity, controlInterface = 1, configurationValue = 2))
+        assertEquals(original, restarted.recoveryRecord())
+        assertEquals(original, restarted.acquire(identity, controlInterface = 1, configurationValue = 7))
+        assertTrue(restarted.finish(allReleased = true))
     }
 
     private class FakeDirectRoute : DirectUsbRoute {
@@ -3423,16 +3457,17 @@ class UsbOutputCoordinatorTest {
         mixer.profiles[dac.id] = Result.success(listOf(MIXER_48K_16))
     }
 
-    private fun attachUsbHardware(name: String, vendorId: Int, productId: Int) {
+    private fun attachUsbHardware(name: String, vendorId: Int, productId: Int, configurationIds: List<Int> = listOf(1)) {
         val device = Shadow.newInstanceOf(UsbDevice::class.java)
         ReflectionHelpers.setField(device, "mName", name)
         ReflectionHelpers.setField(device, "mVendorId", vendorId)
         ReflectionHelpers.setField(device, "mProductId", productId)
         ReflectionHelpers.setField(device, "mClass", UsbConstants.USB_CLASS_AUDIO)
         ReflectionHelpers.setField(device, "mVersion", "1.10")
-        val configuration = Shadow.newInstanceOf(UsbConfiguration::class.java)
-        ReflectionHelpers.setField(configuration, "mId", 1)
-        ReflectionHelpers.setField(device, "mConfigurations", arrayOf(configuration))
+        val configurations = configurationIds.map { id ->
+            Shadow.newInstanceOf(UsbConfiguration::class.java).also { ReflectionHelpers.setField(it, "mId", id) }
+        }
+        ReflectionHelpers.setField(device, "mConfigurations", configurations.toTypedArray())
         shadowOf(context.getSystemService(UsbManager::class.java)).addOrUpdateUsbDevice(device, true)
     }
 
@@ -3648,6 +3683,16 @@ class UsbOutputCoordinatorTest {
 
 @Implements(UsbDeviceConnection::class)
 class InspectionConnectionShadow {
+    @Implementation
+    fun controlTransfer(type: Int, request: Int, value: Int, index: Int, buffer: ByteArray, length: Int, timeoutMs: Int): Int {
+        assertSame(worker, Thread.currentThread())
+        assertFalse(Thread.currentThread() === Looper.getMainLooper().thread)
+        assertEquals(listOf(0x80, 0x08, 0, 0, 1, 500), listOf(type, request, value, index, length, timeoutMs))
+        configurationReads++
+        buffer[0] = 1
+        return 1
+    }
+
     @Implementation fun getRawDescriptors(): ByteArray {
         assertSame(worker, Thread.currentThread())
         return descriptors ?: throw SecurityException("USB permission revoked after open")
@@ -3663,6 +3708,7 @@ class InspectionConnectionShadow {
     companion object {
         lateinit var worker: Thread
         var descriptors: ByteArray? = null
+        var configurationReads = 0
         var closes = 0
     }
 }

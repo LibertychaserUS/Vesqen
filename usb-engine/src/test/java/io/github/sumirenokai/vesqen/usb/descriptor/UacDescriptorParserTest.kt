@@ -1,5 +1,8 @@
 package io.github.sumirenokai.vesqen.usb.descriptor
 
+import io.github.sumirenokai.vesqen.usb.plan.StreamingPlanResult
+import io.github.sumirenokai.vesqen.usb.plan.StreamingPlanner
+import io.github.sumirenokai.vesqen.usb.plan.UsbBusSpeed
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,18 +56,69 @@ class UacDescriptorParserTest {
     }
 
     @Test
+    fun `an explicit data endpoint control bit takes priority over the fallback`() {
+        fun playback(data: Int, feedback: Int) = parsed(uac1Device(data, feedback)).functions.single()
+            .streamingInterfaces.flatMap { it.alternateSettings }.single { it.isPlayback }
+        val controllable = playback(data = 1, feedback = 0)
+        val fixed = playback(data = 0, feedback = 1)
+
+        assertTrue(controllable.endpointSetsSampleRate)
+        assertTrue(controllable.streamingBlockers.isEmpty())
+        assertFalse(fixed.endpointSetsSampleRate)
+        assertEquals(setOf(UacStreamingBlocker.NO_SAMPLE_RATE_CONTROL), fixed.streamingBlockers)
+    }
+
+    @Test
+    fun `a missing data endpoint descriptor falls back to feedback or interface extras`() {
+        fun playback(function: UacFunction) =
+            function.streamingInterfaces.flatMap { it.alternateSettings }.single { it.isPlayback }
+
+        val layouts = listOf(
+            uac1Device(dataRateControl = null, leadingRateControl = 1),
+            uac1Device(dataRateControl = null, feedbackRateControl = 1),
+        )
+        for (descriptors in layouts) {
+            val function = parsed(descriptors).functions.single()
+            val alt = playback(function)
+            assertTrue(alt.endpointSetsSampleRate)
+            assertTrue(alt.streamingBlockers.isEmpty())
+            val plan = StreamingPlanner.plan(function, UsbBusSpeed.FULL, 44_100, 16)
+            assertTrue(plan.toString(), plan is StreamingPlanResult.Planned)
+        }
+        val explicitFeedback = uac1Device(dataRateControl = null, feedbackRateControl = 0, leadingRateControl = 1)
+        assertFalse(playback(parsed(explicitFeedback).functions.single()).endpointSetsSampleRate)
+    }
+
+    @Test
     fun `uac1 can describe a continuous rate range`() {
         val alt = onlyPlayback(
             device(0x0110) + configuration() + uac1Control() +
                 interfaceOf(1, 1, SUBCLASS_STREAMING) + uac1General(link = 1) +
                 classInterface(2, 1, 2, 2, 16, 0, *le24(8_000), *le24(96_000)) +
-                endpoint(0x01, ISO_ADAPTIVE, 192, 1),
+                endpoint(0x01, ISO_ADAPTIVE, 192, 1) + classEndpoint(1, 0, 0, 0),
         )
 
         assertEquals(SampleRates.Continuous(8_000, 96_000), alt.format!!.sampleRates)
         assertEquals(UacSyncType.ADAPTIVE, alt.dataEndpoint!!.syncType)
         assertNull(alt.feedbackEndpoint)
         assertTrue(alt.streamingBlockers.isEmpty())
+    }
+
+    @Test
+    fun `a malformed or truncated rate control descriptor is refused at each supported placement`() {
+        val beforeEndpoints = uac1With(endpoints = byteArrayOf())
+        val afterData = beforeEndpoints + NAMES_FEEDBACK
+        val afterFeedback = afterData + endpoint(0x81, ISO_FEEDBACK, 3, 1, refresh = 5, synchAddress = 0)
+        val valid = classEndpoint(1, 0, 0, 0)
+
+        for (prefix in listOf(beforeEndpoints, afterData, afterFeedback)) {
+            val shortLayout = classEndpoint(1) + endpoint(0x02, ISO_ADAPTIVE, 192, 1)
+            for (suffix in listOf(shortLayout, valid.copyOf(valid.size - 1))) {
+                val result = UacDescriptorParser.parse(prefix + suffix)
+                assertTrue(result is UacParseResult.Malformed)
+                assertEquals(prefix.size, (result as UacParseResult.Malformed).offset)
+            }
+        }
     }
 
     @Test
@@ -916,7 +970,8 @@ class UacDescriptorParserTest {
         classInterface(8, 7, *le16(1), 2, 1, 2, 2, *le32(3), 0, *le16(0), 0) +
         classInterface(9, 8, *le16(1), 2, 1, 2, 2, *le32(3), 0, 0, 0)
 
-    private fun uac1Device() = device(0x0110) + configuration() +
+    private fun uac1Device(dataRateControl: Int? = 1, feedbackRateControl: Int? = null, leadingRateControl: Int? = null) =
+        device(0x0110) + configuration() +
         interfaceOf(0, 0, SUBCLASS_CONTROL) + uac1Header(1, 2) +
         classInterface(2, 1, *le16(0x0101), 0, 2, 3, 0, 0, 0) +
         classInterface(6, 2, 1, 1, 0b11, 0b10, 0b00, 0) +
@@ -926,9 +981,11 @@ class UacDescriptorParserTest {
         interfaceOf(1, 0, SUBCLASS_STREAMING) +
         interfaceOf(1, 1, SUBCLASS_STREAMING) + uac1General(1) +
         uac1Format(rates = intArrayOf(44_100, 48_000)) +
+        (leadingRateControl?.let { classEndpoint(it, 0, 0, 0) } ?: byteArrayOf()) +
         endpoint(0x01, ISO_ASYNC, 192, 1, refresh = 0, synchAddress = 0x81) +
-        classEndpoint(0b1, 0, 0, 0) +
+        (dataRateControl?.let { classEndpoint(it, 0, 0, 0) } ?: byteArrayOf()) +
         endpoint(0x81, ISO_FEEDBACK, 3, 1, refresh = 5, synchAddress = 0) +
+        (feedbackRateControl?.let { classEndpoint(it, 0, 0, 0) } ?: byteArrayOf()) +
         interfaceOf(2, 0, SUBCLASS_STREAMING) +
         interfaceOf(2, 1, SUBCLASS_STREAMING) + uac1General(5) + uac1Format(channels = 1) +
         endpoint(0x82, 0x0D, 96, 1)

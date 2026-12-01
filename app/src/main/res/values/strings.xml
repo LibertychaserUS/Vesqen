@@ -135,6 +135,7 @@
     <string name="usb_failure_direct_volume">Vesqen cannot set the volume of %1$s. Strict output stopped to avoid playing at an unknown volume.</string>
     <string name="usb_failure_direct_rate_set">%1$s did not switch to the %2$s this track needs.</string>
     <string name="usb_failure_direct_descriptors">Vesqen cannot read the audio formats %1$s supports.</string>
+    <string name="usb_failure_direct_recovery_reconnect">Vesqen could not safely restore the USB DAC’s previous settings. Unplug the DAC and select system output to continue. Check the hardware volume before reconnecting.</string>
     <string name="usb_failure_direct_no_playback">%1$s has no audio output interface for playback.</string>
     <string name="usb_failure_direct_decoder_precision">This phone’s decoder outputs less precision than the source file, so strict output stopped.</string>
     <string name="usb_failure_direct_pcm_not_exact">The decoded samples cannot be restored exactly to the source file’s bit depth, so strict output stopped.</string>

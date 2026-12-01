@@ -13,6 +13,8 @@ data class DirectUsbFailure(val reason: Reason, val detail: String) {
         SAMPLE_RATE_UNSUPPORTED,
         USB_ENGINE_UNAVAILABLE,
         USB_TRANSFER_FAILED,
+        /** The old takeover record cannot safely identify which interfaces to recover on this connection. */
+        RECOVERY_RECONNECT,
         /** An asynchronous DAC's feedback endpoint sent no usable value for too long (#284). */
         FEEDBACK_TIMEOUT,
         /** As above, and what it did send lay outside the range Linux accepts. */
@@ -64,6 +66,7 @@ data class TakeoverMarker(
     val mutedBefore: Boolean?,
     val controlInterface: Int? = null,
     val volumeUnitId: Int? = null,
+    val configurationValue: Int? = null,
 )
 
 abstract class TakeoverMarkerStore {
@@ -97,7 +100,13 @@ abstract class TakeoverMarkerStore {
     }
 
     @Synchronized
-    fun isOccupied(): Boolean = held || hasPendingRecovery()
+    fun isOccupied(): Boolean = held || recoveryRecord() != null
+
+    /** Retire this disconnected device's saved settings even when playback is never requested again. */
+    @Synchronized
+    fun onDeviceDetached(device: UsbDeviceIdentity) {
+        if (!held && read()?.device == device && !hasPendingRecovery()) clear()
+    }
 
     /**
      * One store owns the marker for the application's lifetime, across service instances. Returns the
@@ -108,12 +117,14 @@ abstract class TakeoverMarkerStore {
      * kept after an incomplete interface release, or one for another connected device, keeps blocking.
      */
     @Synchronized
-    fun acquire(device: UsbDeviceIdentity, controlInterface: Int? = null): TakeoverMarker? {
+    fun acquire(device: UsbDeviceIdentity, controlInterface: Int? = null, configurationValue: Int? = null): TakeoverMarker? {
         if (held) return null
         val left = if (hasPendingRecovery()) read() else null
         if (left != null && (wroteHere || left.device != device)) return null
         if (left?.controlInterface != null && controlInterface != null && left.controlInterface != controlInterface) return null
-        val marker = left ?: TakeoverMarker(device, null, null, controlInterface)
+        if (left?.configurationValue != null && left.configurationValue != configurationValue) return null
+        val marker = left?.copy(controlInterface = left.controlInterface ?: controlInterface, configurationValue = configurationValue)
+            ?: TakeoverMarker(device, null, null, controlInterface, configurationValue = configurationValue)
         if (!write(marker)) return null
         held = true
         wroteHere = true

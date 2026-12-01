@@ -1,5 +1,6 @@
 package io.github.sumirenokai.vesqen.usb
 
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
@@ -14,6 +15,7 @@ import io.github.sumirenokai.vesqen.usb.descriptor.UacFunction
 import io.github.sumirenokai.vesqen.usb.engine.UsbStreamEngine
 import io.github.sumirenokai.vesqen.usb.engine.UsbStreamStats
 import io.github.sumirenokai.vesqen.usb.plan.StreamingPlan
+import io.github.sumirenokai.vesqen.usb.session.interfaceWith
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
 import kotlin.math.PI
@@ -83,13 +85,13 @@ class UsbStreamProbeActivity : UsbProbeBaseActivity() {
         background: SystemTone?,
     ) {
         report("Device ${device.identity()}, USB route present: ${usbRoutePresent()}")
-        val (function, plan) = planFor(connection, bits) ?: return
+        val (configuration, function, plan) = planFor(device, connection, bits) ?: return
         background?.measure("before the claim")
 
         val claimed = mutableListOf<UsbInterface>()
         try {
             listOf(function.controlInterface, plan.interfaceNumber).forEach { number ->
-                val usbInterface = device.interfaceWith(number, alternate = 0)
+                val usbInterface = configuration.interfaceWith(number, alternate = 0)
                     ?: return report("Interface $number is missing from the Android device")
                 val started = SystemClock.elapsedRealtime()
                 if (!connection.claimInterface(usbInterface, true)) return report("Could not claim interface $number")
@@ -101,7 +103,7 @@ class UsbStreamProbeActivity : UsbProbeBaseActivity() {
             if (background != null) {
                 exerciseSystemAudio(background)
             } else {
-                exercise(device, connection, function, plan, mode == MODE_PLAY, seconds)
+                exercise(configuration, connection, function, plan, mode == MODE_PLAY, seconds)
             }
         } finally {
             claimed.asReversed().forEach { usbInterface ->
@@ -124,7 +126,7 @@ class UsbStreamProbeActivity : UsbProbeBaseActivity() {
     }
 
     private fun exercise(
-        device: UsbDevice,
+        configuration: UsbConfiguration,
         connection: UsbDeviceConnection,
         function: UacFunction,
         plan: StreamingPlan,
@@ -154,9 +156,9 @@ class UsbStreamProbeActivity : UsbProbeBaseActivity() {
             report("Volume set to $target: written $set, reads back ${control.volume(unit.id, controlInterface)}")
         }
 
-        val streaming = device.interfaceWith(plan.interfaceNumber, plan.alternateSetting)
+        val streaming = configuration.interfaceWith(plan.interfaceNumber, plan.alternateSetting)
             ?: return report("Alternate setting ${plan.alternateSetting} is missing from the Android device")
-        val closed = device.interfaceWith(plan.interfaceNumber, alternate = 0)
+        val closed = configuration.interfaceWith(plan.interfaceNumber, alternate = 0)
             ?: return report("Alternate setting 0 is missing from the Android device")
         // UAC1 addresses the rate to the endpoint, which only exists once its setting is active.
         report("Selected alternate setting ${plan.alternateSetting}: ${connection.setInterface(streaming)}")
