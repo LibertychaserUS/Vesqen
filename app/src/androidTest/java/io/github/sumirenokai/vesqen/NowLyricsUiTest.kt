@@ -451,6 +451,7 @@ class NowLyricsUiTest {
         // 150 dp or more; even a one-line title and hint would need 16 + 22 + 12 + 23 + 12 + 48 dp.
         val stageHeight = 120.dp
         var oldButtonEnd = 0.dp
+        val position = mutableLongStateOf(0L)
         compose.setContent {
             VesqenTheme(darkTheme = true) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f)) {
@@ -466,7 +467,7 @@ class NowLyricsUiTest {
                     Box(Modifier.size(stageWidth, stageHeight)) {
                         NowLyricsPane(
                             lyrics = TrackLyrics.None(folderHint = true),
-                            positionMs = 0L,
+                            playbackPosition = position,
                             durationMs = track.durationMs,
                             isPlaying = false,
                             canSeek = true,
