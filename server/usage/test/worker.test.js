@@ -182,3 +182,26 @@ test('only GitHub pings fetch the version files, since stores update the other c
   // Every ping is still counted, whatever its channel.
   assert.equal(env.DB.rows('SELECT requests FROM daily_totals')[0].requests,4);
 });
+
+test('concurrent pings for one new model consume one distinct value', async t => {
+  const env = environment();
+  t.after(() => env.DB.close());
+  const responses = await Promise.all([handle(request(), env, now), handle(request(), env, now)]);
+  assert.deepEqual(responses.map(response => response.status), [200, 200]);
+  assert.deepEqual(env.DB.rows("SELECT count FROM daily_dimensions WHERE dimension='model'"), [{count:2}]);
+  assert.deepEqual(env.DB.rows("SELECT distinct_values FROM daily_dimension_sizes WHERE dimension='model'"), [{distinct_values:1}]);
+});
+
+test('concurrent new models share the last free slot and the overflow bucket', async t => {
+  const env = environment();
+  t.after(() => env.DB.close());
+  env.DB.db.exec("INSERT INTO daily_totals VALUES('2026-10-04',0,0,0,0)");
+  env.DB.db.prepare("INSERT INTO daily_dimension_sizes VALUES('2026-10-04','model',?)").run(DISTINCT_VALUES_PER_DAY - 1);
+  const responses = await Promise.all(['First', 'Second'].map(model => handle(request({...ping(), model}), env, now)));
+  assert.deepEqual(responses.map(response => response.status), [200, 200]);
+  const rows = env.DB.rows("SELECT value, count FROM daily_dimensions WHERE dimension='model'");
+  assert.equal(rows.length, 2);
+  assert.ok(rows.some(row => row.value === 'other'));
+  assert.ok(rows.every(row => row.count === 1));
+  assert.deepEqual(env.DB.rows("SELECT distinct_values FROM daily_dimension_sizes WHERE dimension='model'"), [{distinct_values:DISTINCT_VALUES_PER_DAY}]);
+});
