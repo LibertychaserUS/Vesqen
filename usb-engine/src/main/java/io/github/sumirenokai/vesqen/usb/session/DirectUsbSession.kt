@@ -125,6 +125,8 @@ class DirectUsbSession(
         data class Failed(val failure: DirectUsbFailure) : Takeover
     }
 
+    /** Only [control] changes state, under [epochLock]. Other threads can read a volatile snapshot;
+     * output I/O checks the state and accesses its stream together under [epochLock]. */
     @Volatile
     var state: State = State.Idle
         private set
@@ -190,7 +192,7 @@ class DirectUsbSession(
 
     private fun takeOverNow(plan: StreamingPlan, startVolume: Int, fixedVolumeConfirmed: Boolean, onDone: (Takeover) -> Unit) {
         if (state != State.Idle) return onDone(failed(Reason.USB_ENGINE_UNAVAILABLE, "the session was released before its takeover"))
-        state = State.TakingOver
+        synchronized(epochLock) { state = State.TakingOver }
         val attempt = try {
             claimAndStart(plan, startVolume, fixedVolumeConfirmed)
         } catch (_: SecurityException) {
@@ -201,12 +203,12 @@ class DirectUsbSession(
         val result = if (detached) failed(Reason.DEVICE_DISCONNECTED, "the device was detached") else attempt
         when (result) {
             is Takeover.Ready -> {
-                state = State.Streaming(plan)
+                synchronized(epochLock) { state = State.Streaming(plan) }
                 monitor = control.scheduleWithFixedDelay(::check, timing.monitorPeriodMs, timing.monitorPeriodMs, TimeUnit.MILLISECONDS)
                 onDone(result)
             }
             is Takeover.Failed -> {
-                state = State.Releasing(result.failure)
+                synchronized(epochLock) { state = State.Releasing(result.failure) }
                 cleanUp()
                 onDone(result)
             }
@@ -288,8 +290,8 @@ class DirectUsbSession(
             newestEpoch = UsbStreamEngine.FIRST_EPOCH
             newestEpochTaken = false
             retiredAtNanos = null
+            state = State.Streaming(request.plan)
         }
-        state = State.Streaming(request.plan)
         pendingOutput = null
         listener.onReconfigured(request.plan)
         request.install(openOutput())
@@ -630,9 +632,10 @@ class DirectUsbSession(
             cleanupSteps += CleanupStep("takeover marker cleared", markers.finish(allReleased, settingsRestored = !restorePending))
         }
         val record = CleanupRecord(cleanupSteps.toList(), onlyVolumeRestoreFailed = allReleased && volumeRestoreFailed)
-        val failure = (state as? State.Releasing)?.failure
-        state = State.Released(record, failure)
-        listener.onReleased(record, failure)
+        val released = synchronized(epochLock) {
+            State.Released(record, (state as? State.Releasing)?.failure).also { state = it }
+        }
+        listener.onReleased(record, released.failure)
         releaseCallbacks.forEach { it(record) }
         releaseCallbacks.clear()
     }

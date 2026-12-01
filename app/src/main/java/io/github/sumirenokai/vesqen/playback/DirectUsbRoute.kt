@@ -338,7 +338,9 @@ internal class AndroidDirectUsbRoute(
 
     private class Prepared(
         val device: UsbDevice, val connection: UsbDeviceConnection, val configuration: UsbConfiguration, val function: UacFunction,
-        @Volatile var plan: StreamingPlan, val speed: UsbBusSpeed, val source: SourcePcmFormat,
+        /** USB control publishes reconfigurations; the main looper and renderer each read the current immutable plan. */
+        @Volatile var plan: StreamingPlan,
+        val speed: UsbBusSpeed, val source: SourcePcmFormat,
     )
 
     /** The takeover failure whose details [detailsFor] gives, kept past the release that follows it. */
@@ -387,9 +389,11 @@ internal class AndroidDirectUsbRoute(
     @Volatile
     private var configuringSource: TelemetrySourceFacts? = null
 
+    // Only the Media3 renderer reads and writes the configured period UID and its generation.
     private var configuringPeriodUid: Any? = null
-    @Volatile private var outputGeneration = 0L
     private var configuringGeneration = 0L
+    /** Main looper invalidates the output; the renderer reads the generation when configuring and reporting it. */
+    @Volatile private var outputGeneration = 0L
 
     override fun invalidateOutput() { outputGeneration++ }
 
@@ -587,8 +591,11 @@ internal class AndroidDirectUsbRoute(
             if (decision != null) return@probeOnControl onDone(Result.success(decision))
             checkNotNull(device)
             val held = prepared
-            if (held != null && streaming && held.device.identity() == device.identity() && held.plan.carries(source)) {
-                return@probeOnControl onDone(Result.success(DirectUsbInspection.Ready(device.displayName(), held.plan)))
+            if (held != null && streaming && held.device.identity() == device.identity()) {
+                val plan = held.plan
+                if (plan.carries(source)) {
+                    return@probeOnControl onDone(Result.success(DirectUsbInspection.Ready(device.displayName(), plan)))
+                }
             }
             releaseOutput()
             var candidate: Prepared? = null

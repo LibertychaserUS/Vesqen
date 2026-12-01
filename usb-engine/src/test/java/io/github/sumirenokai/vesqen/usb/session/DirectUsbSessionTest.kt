@@ -20,6 +20,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -60,6 +61,59 @@ class DirectUsbSessionTest {
                 }
             },
         )
+    }
+
+    @Test
+    fun `takeover cannot change state while another thread holds the output epoch lock`() {
+        val worker = control.submit<Thread> { Thread.currentThread() }.get(2, TimeUnit.SECONDS)
+        val done = CountDownLatch(1)
+        assertStateWhileEpochHeld(worker, DirectUsbSession.State.Idle, done) {
+            session.takeOver(PLAN, START_VOLUME) { done.countDown() }
+        }
+        assertTrue(done.await(2, TimeUnit.SECONDS))
+        assertTrue(session.state is DirectUsbSession.State.Streaming)
+        assertNotNull(session.openOutput())
+    }
+
+    @Test
+    fun `publishing Released waits for the last epoch observer after USB cleanup`() {
+        takeOver()
+        val worker = control.submit<Thread> { Thread.currentThread() }.get(2, TimeUnit.SECONDS)
+        val finishing = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        // The marker is finished after all cleanup I/O and immediately before Released is published.
+        markers.whenIdle {
+            finishing.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+        }
+        session.release()
+        assertTrue(finishing.await(2, TimeUnit.SECONDS))
+        try {
+            assertStateWhileEpochHeld(worker, DirectUsbSession.State.Releasing(null), released, resume::countDown)
+        } finally {
+            resume.countDown()
+        }
+        assertTrue(released.await(2, TimeUnit.SECONDS))
+        assertTrue(session.state is DirectUsbSession.State.Released)
+    }
+
+    /** Wait for this exact monitor or for the transition to finish, independent of worker scheduling. */
+    private fun assertStateWhileEpochHeld(
+        worker: Thread, expected: DirectUsbSession.State, done: CountDownLatch, proceed: () -> Unit,
+    ) {
+        val field = DirectUsbSession::class.java.getDeclaredField("epochLock").apply { isAccessible = true }
+        val monitor = field.get(session)
+        val threads = ManagementFactory.getThreadMXBean()
+        synchronized(monitor) {
+            proceed()
+            assertTrue(waitUntil {
+                val waiting = threads.getThreadInfo(worker.threadId())
+                done.count == 0L || (waiting?.threadState == Thread.State.BLOCKED &&
+                    waiting.lockOwnerId == Thread.currentThread().threadId() &&
+                    waiting.lockInfo.identityHashCode == System.identityHashCode(monitor))
+            })
+            assertEquals(expected, session.state)
+        }
     }
 
     @Test
