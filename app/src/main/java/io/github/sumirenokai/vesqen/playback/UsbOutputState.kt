@@ -3,6 +3,8 @@ package io.github.sumirenokai.vesqen.playback
 import android.os.Bundle
 import java.util.concurrent.CopyOnWriteArraySet
 
+internal const val OFFICIAL_USB_ACTIVE = "strict_usb.active"
+
 enum class UsbOutputMode {
     SYSTEM,
     STRICT_BIT_PERFECT,
@@ -230,6 +232,9 @@ data class UsbOutputStatus(
     /** Strict output cannot start on this phone: no official API, and no own output in this build. */
     val strictUnavailablePlatform: OfficialMixerApiSupport?
         get() = officialMixerApiSupport?.takeUnless { it.mixerApiAvailable || directUsbAvailable }
+
+    internal val isOfficialMixerActive: Boolean
+        get() = phase == UsbOutputPhase.ACTIVE && decisionCode == OFFICIAL_USB_ACTIVE
 
     val declaration: OutputDeclaration
         get() = when (phase) {
