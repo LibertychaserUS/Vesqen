@@ -65,6 +65,35 @@ class DsdLibraryTest {
     }
 
     @Test
+    fun `an odd final DFF tag does not require a padding byte`() {
+        val picture = if (tag().size % 2 == 1) PICTURE else PICTURE + byteArrayOf(0)
+        val padded = dff(tag(picture))
+        val file = padded.copyOf(padded.size - 1)
+        ByteBuffer.wrap(file).putLong(4, file.size.toLong() - 12)
+
+        assertEquals("晨光", extractDsdBasicTags(file.inputStream(), file.size.toLong()).title)
+        assertArrayEquals(picture, extractBoundedEmbeddedArtwork(file.inputStream(), file.size.toLong()))
+        assertEquals(
+            SourceLyrics.Readable(Lyrics.Plain(listOf("Morning light"))),
+            extractBoundedEmbeddedLyrics(file.inputStream(), file.size.toLong()),
+        )
+    }
+
+    @Test
+    fun `an odd final DFF sound chunk still exposes its whole frames without padding`() {
+        val padded = dff(tag = null)
+        val original = (parseDsdHeader(padded, padded.size.toLong()) as DsdHeaderResult.Stream).info
+        val payload = original.dataStart.toInt()
+        val file = padded.copyOf(padded.size - 1)
+        ByteBuffer.wrap(file)
+            .putLong(4, file.size.toLong() - 12)
+            .putLong(payload - 8, (file.size - payload).toLong())
+
+        val result = parseDsdHeader(file, file.size.toLong()) as DsdHeaderResult.Stream
+        assertEquals(original.copy(samplesPerChannel = original.samplesPerChannel - 8), result.info)
+    }
+
+    @Test
     fun `artwork and lyrics come from the DSD file's ID3 tag`() {
         for (file in listOf(dsf(tag()), dff(tag()))) {
             assertArrayEquals(PICTURE, extractBoundedEmbeddedArtwork(file.inputStream(), file.size.toLong()))

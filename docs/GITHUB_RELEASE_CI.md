@@ -54,6 +54,10 @@ Do not build this beta from `master`: the development branch already contains
 changes intended for beta.2. Manual runs may also target a reviewed `master`
 commit. `create_draft=false` retains signed artifacts without creating a Release.
 
+The build checks the pinned candidate for the `usb-engine` module. Candidates
+with it run the USB unit tests and native ThreadSanitizer checks. Frozen 1.x
+candidates without the module run the app's release checks and builds.
+
 Unsigned artifacts expire after 7 days; signed workflow artifacts after 30 days;
 the R8 mapping after 90 days.
 Draft Release attachments are the durable candidate. Re-running a signing job
