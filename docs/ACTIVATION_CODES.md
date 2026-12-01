@@ -18,7 +18,7 @@ characters, shown in groups of five:
 | 7–8 | Issue day | Days since 2026-01-01 UTC, unsigned 16-bit |
 | 9–72 | Signature | ECDSA P-256 over SHA-256 of `"vesqen.activation.v1\n"` followed by bytes 0–8, as r ‖ s |
 
-ECDSA P-256 is the algorithm the app already uses for output verification records. Android 8,
+ECDSA P-256 is the algorithm the app already uses for output verification records. Android 9 (API 28),
 the minimum version, verifies it without an extra library. Ed25519 would need one before Android 13.
 
 Parsing ignores spaces, dashes and line breaks, is case-insensitive, and reads `O` as `0` and `I`
@@ -87,10 +87,10 @@ use them, so a pool that may have leaked is revoked as a batch.
   yet; a way to enter another code is due before sales open (#194, round 3 B5). The code sits in
   the fragment, which browsers do not send to the server. The link uses the API host on purpose:
   Chrome keeps a link that stays on the current site in the browser, so a link on
-  `vesqen.sumirenokai.com` could never leave the website's purchase page for the app. The Worker
-  serves the `/.well-known/assetlinks.json` that lets Android verify the link, and sends a browser
-  that does open it (no app, or an unverified link) on to the website's `/activate/` page, which
-  shows the code for pasting.
+  `vesqen.sumirenokai.com` could never leave the website's purchase page for the app. The Worker serves `/.well-known/assetlinks.json` for Android link verification.
+  The current GitHub manifest omits `android:autoVerify` to avoid an automatic network request
+  at install or update. When the browser handles the link, the Worker redirects it to the
+  website's `/activate/` page, which shows the code for pasting.
 - **Storage.** The kept code is stored in the app's private storage and checked again at every
   start. A revoked serial or a key the build no longer trusts removes the unlock. The app never
   contacts a server to activate.
