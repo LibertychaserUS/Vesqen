@@ -1,5 +1,6 @@
 package io.github.sumirenokai.vesqen.library
 
+import android.Manifest
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -357,6 +358,40 @@ class StorageScanCatalogTest {
 
             runBlocking { catalog.refresh(includeDeviceLibrary = false) {} }
             assertTrue(store.readTracks(listOf(LibrarySourceId.STORAGE)).isEmpty())
+        }
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun `revoking storage permission before reconciliation preserves every unseen track`() = withStore { store ->
+        val root = temporary.newFolder("mounted")
+        scanStorage(
+            store,
+            storageSong("Music/Dawn.flac", root = root.path),
+            storageSong("Music/Dusk.flac", root = root.path),
+            isPlayable = { _, _ -> true },
+        )
+        val sourceIds = listOf(LibrarySourceId.STORAGE)
+        store.setFavorite(store.readTracks(sourceIds).first().id, true)
+        val original = store.readTracks(sourceIds)
+        shadowOf(context).grantPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+        val storage = StorageScan(
+            preferences = context.getSharedPreferences("storage-scan-test", Context.MODE_PRIVATE),
+            access = { androidStorageScanAccess(context) },
+            volumes = { listOf(StorageVolumeRoot("primary", root)) },
+        ).apply { setEnabled(true) }
+        AndroidLibraryCatalog(context, store, folderGrants = { emptyList() }, storageScan = storage).use { catalog ->
+            val result = runBlocking {
+                catalog.refresh(includeDeviceLibrary = false) { progress ->
+                    if (progress.stage == LibraryScanStage.RECONCILING) {
+                        shadowOf(context).denyPermissions(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    }
+                }
+            }
+            assertEquals(LibraryScanFailureReason.PERMISSION_REQUIRED, result.sourceResults.single().failureReason)
+            assertEquals(LibrarySourceScanStatus.UNAVAILABLE, result.sourceResults.single().status)
+            assertTrue(storage.enabled.value)
+            assertEquals(original, store.readTracks(sourceIds))
         }
     }
 
