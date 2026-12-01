@@ -11,7 +11,7 @@ import {closeSync, existsSync, fsyncSync, linkSync, mkdirSync, mkdtempSync, open
   renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {basename, dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
-import {signCode, verifyCode} from '../src/activation-code.js';
+import {decode, readPayload, signCode, verifyCode} from '../src/activation-code.js';
 
 const [command, ...rest] = process.argv.slice(2);
 const {values, positionals} = parseArgs({args:rest, allowPositionals:true, options:{
@@ -120,6 +120,10 @@ if (command === 'keygen') {
   const rows = readFileSync(values.codes, 'utf8').trim().split('\n').slice(1).map(row => row.split(','));
   const lines = rows.map(([serial, code]) => {
     if (!/^\d+$/.test(serial) || !/^[0-9A-HJKMNP-TV-Z]{117}$/.test(code)) fail(`bad row for serial ${serial}`);
+    const issued = readPayload(decode(code));
+    if (issued.keyId !== keyId || issued.serial !== Number(serial)) {
+      fail(`pool identity mismatch for key ${keyId}, serial ${serial}: code contains ${issued.keyId}:${issued.serial}`);
+    }
     return `INSERT OR IGNORE INTO activation_codes(key_id, serial, code) VALUES(${keyId}, ${Number(serial)}, '${code}');`;
   });
   writeFileSync(values.out, lines.join('\n') + '\n', {mode:0o600, flag:'wx'});

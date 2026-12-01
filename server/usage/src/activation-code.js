@@ -42,16 +42,21 @@ export function signCode(privateKeyPem, fields) {
 /** Returns the decoded fields when [code] is genuine for one of [publicKeys] ({keyId: SPKI base64}). */
 export function verifyCode(code, publicKeys) {
   const bytes = decode(code);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (view.getUint8(0) !== FORMAT_VERSION) throw new Error('version_unsupported');
-  const keyId = view.getUint8(1);
-  const spki = publicKeys[keyId];
+  const fields = readPayload(bytes);
+  const spki = publicKeys[fields.keyId];
   if (!spki) throw new Error('key_unknown');
   const key = createPublicKey({key:Buffer.from(spki, 'base64'), format:'der', type:'spki'});
   const body = bytes.subarray(0, PAYLOAD_BYTES);
   const genuine = verify('sha256', concat(DOMAIN, body), {key, dsaEncoding:'ieee-p1363'}, bytes.subarray(PAYLOAD_BYTES));
   if (!genuine) throw new Error('signature_mismatch');
-  return {keyId, product:view.getUint8(2), serial:view.getUint32(3), issuedDay:view.getUint16(7)};
+  return fields;
+}
+
+/** Reads the issued identity for pool bookkeeping. Signature authentication is done by verifyCode. */
+export function readPayload(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint8(0) !== FORMAT_VERSION) throw new Error('version_unsupported');
+  return {keyId:view.getUint8(1), product:view.getUint8(2), serial:view.getUint32(3), issuedDay:view.getUint16(7)};
 }
 
 /** Groups of five for reading aloud or typing; parsing ignores the separators. */
