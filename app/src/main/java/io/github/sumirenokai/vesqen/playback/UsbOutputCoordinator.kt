@@ -122,6 +122,7 @@ internal class UsbOutputCoordinator(
 
     /** Main thread: the sources the route reported since the current output instance opened. */
     private val directSources = mutableListOf<DirectSource>()
+    private var inspectingGeneration = NO_GENERATION
     private var directAttemptGeneration = NO_GENERATION
     private var returnTarget: UsbOutputMode? = null
     @Volatile private var recoveryInProgress = false
@@ -151,15 +152,24 @@ internal class UsbOutputCoordinator(
 
     private val usbAttachReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (currentMode() != UsbOutputMode.STRICT_BIT_PERFECT || closed || recoveryInProgress ||
-                returnTarget != null || directRoute?.streaming == true || isGenerationCurrent(directAttemptGeneration)
-            ) return
+            if (!acceptsAttach()) return
             if (intent.action == UsbAttachActivity.ACTION_RECHECK) {
-                if (probeUsb(synchronized(lock) { configurationGeneration }) { directRoute?.hasUsbAudioDevice() == true } != true) return
+                val generation = synchronized(lock) { configurationGeneration }
+                directRoute?.hasUsbAudioDevice { result ->
+                    if (isGenerationCurrent(generation) && acceptsAttach() && probeUsb(generation) { result.getOrThrow() } == true) {
+                        onAudioDeviceAttached()
+                    }
+                }
             } else {
                 val attached = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
-                if (attached == null || !attached.isUsbAudioDevice()) return
+                if (attached?.isUsbAudioDevice() == true) onAudioDeviceAttached()
             }
+        }
+
+        private fun acceptsAttach() = currentMode() == UsbOutputMode.STRICT_BIT_PERFECT && !closed && !recoveryInProgress &&
+            returnTarget == null && directRoute?.streaming != true && !isGenerationCurrent(directAttemptGeneration)
+
+        private fun onAudioDeviceAttached() {
             synchronized(lock) { awaitingReattach = false }
             if (queuedReconfigureGeneration == null) {
                 scheduleReconfigure(resume = player?.playWhenReady == true, origin = UsbOutputFailureOrigin.ROUTE_CHANGE)
@@ -416,8 +426,16 @@ internal class UsbOutputCoordinator(
             if (mediaItem == null) {
                 // #292: an empty queue plays nothing, whatever the device is still held for. The next
                 // queue is ACTIVE again only once its own output opens and plays.
-                synchronized(lock) { directOutputOpened = false }
+                synchronized(lock) {
+                    directOutputOpened = false
+                    if (isGenerationCurrentLocked(inspectingGeneration)) configurationGeneration++
+                }
                 publishDirect(UsbOutputPhase.APPLYING, "direct_usb.configured_not_playing")
+                return
+            }
+            if (isGenerationCurrent(inspectingGeneration)) {
+                scheduleReconfigure(resume = playbackRequested, origin = if (playbackRequested) UsbOutputFailureOrigin.TRACK_TRANSITION
+                    else UsbOutputFailureOrigin.QUEUE_RESTORE)
                 return
             }
             // #291: reconfiguration holds the only entitlement check (#119), and a retained session skips
@@ -722,20 +740,36 @@ internal class UsbOutputCoordinator(
         }
         enforceNeutralProcessing(activePlayer)
         val route = directRoute
-        if (route != null) {
-            val useDirect = probeUsb(generation) { usesDirectPath(route) } ?: return
-            if (useDirect) {
-                reconfigureDirectOutput(route, generation, activePlayer)
-                return
-            }
-            if (synchronized(lock) { directPath }) {
-                returnDirectForOfficial(route)
-                return
+        if (route == null) {
+            reconfigureOfficialOutput(generation, activePlayer)
+            return
+        }
+        fun selectPath(useDirect: Boolean) {
+            if (useDirect) reconfigureDirectOutput(route, generation, activePlayer)
+            else if (synchronized(lock) { directPath }) returnDirectForOfficial(route)
+            else reconfigureOfficialOutput(generation, activePlayer)
+        }
+        if (route.streaming || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            selectPath(true)
+        } else {
+            val routes = probeUsb(generation) { usbAudioOutputs() } ?: return
+            if (routes.isNotEmpty()) {
+                val offered = probeUsb(generation) { officialMixerOffered(routes) } ?: return
+                selectPath(!offered)
+            } else {
+                // Android may not have published a route yet although USB Host already lists the DAC.
+                route.hasUsbAudioDevice { result ->
+                    if (!isGenerationCurrent(generation)) return@hasUsbAudioDevice
+                    probeUsb(generation) { result.getOrThrow() }?.let(::selectPath)
+                }
             }
         }
+    }
+
+    private fun reconfigureOfficialOutput(generation: Long, activePlayer: ExoPlayer) {
         // Also applies after a retry or service recreation: Android may list a mixer while an
         // earlier session still owns the interfaces or has an unresolved recovery record.
-        if (route?.recoveryPending == true) {
+        if (directRoute?.recoveryPending == true) {
             failClosed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed", expectedGeneration = generation)
             return
         }
@@ -1545,22 +1579,6 @@ internal class UsbOutputCoordinator(
         }
     }
 
-    /**
-     * The official path wherever Android offers a bit-perfect mixer for the device, the own path
-     * otherwise. Decided per USB connection: once the device is held, its route is gone and the
-     * attempt stays on the own path.
-     */
-    private fun usesDirectPath(route: DirectUsbRoute): Boolean {
-        if (route.streaming) return true
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
-        val routes = usbAudioOutputs()
-        // Without an Android route the official path has nothing to ask for a mixer, but USB Host may
-        // still list the DAC (#293); the own path then inspects it. With neither, the official
-        // preflight reports the missing device, and an arriving route starts the next attempt.
-        if (routes.isEmpty()) return route.hasUsbAudioDevice()
-        return !officialMixerOffered(routes)
-    }
-
     /** Permission or the connection can disappear between enumeration and opening the descriptor. */
     private inline fun <T : Any> probeUsb(generation: Long, probe: () -> T): T? = try {
         probe()
@@ -1661,7 +1679,27 @@ internal class UsbOutputCoordinator(
             failClosed(UsbOutputFailure.SOURCE_FORMAT_UNKNOWN, "direct_usb.source_format_unknown", expectedGeneration = generation)
             return
         }
-        when (val inspection = probeUsb(generation) { route.inspect(source) } ?: return) {
+        // A retained stream normally crosses track boundaries without reconfiguration. If an
+        // inspection is already pending, its plan belongs to the old item and must be superseded.
+        inspectingGeneration = generation
+        route.inspect(source, { isGenerationCurrent(generation) }) { result ->
+            if (!isGenerationCurrent(generation)) return@inspect
+            inspectingGeneration = NO_GENERATION
+            if (focusSuppressed || communicationActive) {
+                if (!directPath && !route.streaming) route.release()
+                interruptDirectOutput()
+                return@inspect
+            }
+            val inspection = probeUsb(generation) { result.getOrThrow() } ?: return@inspect
+            handleDirectInspection(route, generation, activePlayer, source, inspection)
+        }
+    }
+
+    private fun handleDirectInspection(
+        route: DirectUsbRoute, generation: Long, activePlayer: ExoPlayer,
+        source: SourcePcmFormat, inspection: DirectUsbInspection,
+    ) {
+        when (inspection) {
             DirectUsbInspection.NoDevice ->
                 failClosed(UsbOutputFailure.NO_USB_AUDIO_DEVICE, "direct_usb.no_usb_audio_device", expectedGeneration = generation)
             DirectUsbInspection.SeveralDevices ->
