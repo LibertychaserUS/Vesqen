@@ -1,8 +1,6 @@
 package io.github.sumirenokai.vesqen.ui
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +23,7 @@ import io.github.sumirenokai.vesqen.playback.UsbOutputFailure
 import io.github.sumirenokai.vesqen.playback.UsbOutputFailureOrigin
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
 import io.github.sumirenokai.vesqen.playback.UsbOutputStatus
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.screens.strictUsbFailureReason
 
 @Composable
@@ -38,14 +37,15 @@ internal fun StrictUsbUnavailableDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.strict_usb_unavailable_title)) },
         text = {
-            Text(
-                stringResource(
-                    R.string.strict_usb_unavailable_body,
-                    support.androidRelease,
-                    support.apiLevel,
-                ),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
+            ScrollableDialogBody {
+                Text(
+                    stringResource(
+                        R.string.strict_usb_unavailable_body,
+                        support.androidRelease,
+                        support.apiLevel,
+                    ),
+                )
+            }
         },
         confirmButton = {
             TextButton(
@@ -120,10 +120,7 @@ internal fun StrictUsbFailureDialog(
             onDismissRequest = dismiss,
             title = { Text(stringResource(R.string.usb_system_volume_not_restored_title)) },
             text = {
-                Text(
-                    stringResource(R.string.usb_system_volume_not_restored_body, device),
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
+                ScrollableDialogBody { Text(stringResource(R.string.usb_system_volume_not_restored_body, device)) }
             },
             confirmButton = {
                 TextButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -145,9 +142,12 @@ internal fun StrictUsbFailureDialog(
             modifier = Modifier.testTag("$tag-dialog"),
             onDismissRequest = { answer(false) },
             title = { Text(stringResource(if (introduction) R.string.usb_direct_intro_title else R.string.usb_fixed_volume_title)) },
-            text = { Text(stringResource(if (introduction) R.string.usb_direct_intro_body else R.string.usb_fixed_volume_body,
-                status.deviceName ?: stringResource(R.string.settings_usb_device_unknown)),
-                modifier = Modifier.verticalScroll(rememberScrollState())) },
+            text = {
+                ScrollableDialogBody {
+                    Text(stringResource(if (introduction) R.string.usb_direct_intro_body else R.string.usb_fixed_volume_body,
+                        status.deviceName ?: stringResource(R.string.settings_usb_device_unknown)))
+                }
+            },
             confirmButton = {
                 TextButton(onClick = { answer(true) }, enabled = canChangeOutputMode,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-confirm")) {
@@ -168,15 +168,16 @@ internal fun StrictUsbFailureDialog(
         title = { Text(stringResource(R.string.chain_strict_failed_title)) },
         text = {
             val reason = strictUsbFailureReason(status)
-            Text(
-                when {
-                    openPremium != null -> stringResource(R.string.player_trial_ended_body, reason)
-                    status.stoppedForDsd -> stringResource(R.string.player_strict_failure_dsd_body, reason)
-                    status.dialogAddsGenericAdvice() -> stringResource(R.string.player_strict_failure_body, reason)
-                    else -> reason
-                },
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
+            ScrollableDialogBody {
+                Text(
+                    when {
+                        openPremium != null -> stringResource(R.string.player_trial_ended_body, reason)
+                        status.stoppedForDsd -> stringResource(R.string.player_strict_failure_dsd_body, reason)
+                        status.dialogAddsGenericAdvice() -> stringResource(R.string.player_strict_failure_body, reason)
+                        else -> reason
+                    },
+                )
+            }
         },
         confirmButton = {
             TextButton(

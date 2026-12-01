@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.library.AudioTrack
+import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 
 @Composable
 fun TrackRow(
@@ -68,7 +70,10 @@ fun TrackRow(
             .semantics {
                 playbackState?.let { stateDescription = it }
                 if (accessibilityActions.isNotEmpty()) customActions = accessibilityActions
-            },
+            }
+            // #416 L-9: at 200 % text the two lines outgrow 72 dp and touched the hairlines. Inside
+            // the 72 dp minimum this padding changes nothing at default text.
+            .padding(vertical = VesqenSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AlbumArtwork(track = track, targetSize = 48.dp, modifier = Modifier.size(48.dp), fallbackPainter = artworkFallback)
