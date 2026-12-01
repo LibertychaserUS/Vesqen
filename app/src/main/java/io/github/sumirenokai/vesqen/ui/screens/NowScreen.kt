@@ -153,6 +153,7 @@ import io.github.sumirenokai.vesqen.ui.components.ConfirmDestructiveDialog
 import io.github.sumirenokai.vesqen.ui.components.OutputStatusChip
 import io.github.sumirenokai.vesqen.ui.components.PlaybackControls
 import io.github.sumirenokai.vesqen.ui.components.QueueSheet
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.components.TrackDetailsSheet
 import io.github.sumirenokai.vesqen.ui.components.outputDeclarationLabel
 import io.github.sumirenokai.vesqen.ui.components.rememberAlbumBackground
@@ -1626,10 +1627,7 @@ private fun OutputModeDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.player_output_mode)) },
         text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(VesqenSpacing.md),
-            ) {
+            ScrollableDialogBody(verticalArrangement = Arrangement.spacedBy(VesqenSpacing.md)) {
                 Row(
                     modifier = Modifier
                         .testTag("vesqen.now.strict-usb-row")

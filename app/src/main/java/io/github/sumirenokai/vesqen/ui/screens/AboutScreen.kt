@@ -50,8 +50,8 @@ fun AboutScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.about"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {

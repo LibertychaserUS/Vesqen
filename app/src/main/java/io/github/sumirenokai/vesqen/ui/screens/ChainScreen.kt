@@ -128,6 +128,7 @@ import io.github.sumirenokai.vesqen.ui.chain.ChainMetricViewMode
 import io.github.sumirenokai.vesqen.ui.chain.ChainObservationState
 import io.github.sumirenokai.vesqen.ui.chain.ChainUnitDisplayMode
 import io.github.sumirenokai.vesqen.ui.chain.DiagnosticExportFeedback
+import io.github.sumirenokai.vesqen.ui.chain.chainMetricDisplayValue
 import io.github.sumirenokai.vesqen.ui.chain.chartSummary
 import io.github.sumirenokai.vesqen.ui.chain.describesLastPlayback
 import io.github.sumirenokai.vesqen.ui.chain.effectiveTelemetryIntervalMs
@@ -148,6 +149,7 @@ import io.github.sumirenokai.vesqen.ui.chain.telemetryMetricLabel
 import io.github.sumirenokai.vesqen.ui.chain.telemetrySectionLabel
 import io.github.sumirenokai.vesqen.ui.chain.telemetrySourceLabelResource
 import io.github.sumirenokai.vesqen.ui.chain.segmentChartHistory
+import io.github.sumirenokai.vesqen.ui.components.PaperCard
 import io.github.sumirenokai.vesqen.ui.components.VesqenEmptyState
 import io.github.sumirenokai.vesqen.ui.theme.VesqenDataStyle
 import io.github.sumirenokai.vesqen.ui.theme.LocalVesqenColors
@@ -820,10 +822,11 @@ private fun ChainMetricsGrid(
     LazyVerticalGrid(
         columns = columns,
         modifier = modifier.testTag("vesqen.chain.metrics"),
+        // #416 L-8: the summary page's 24 dp margin, so switching pages does not shift the content.
         contentPadding = PaddingValues(
-            start = VesqenSpacing.md,
+            start = VesqenSpacing.lg,
             top = VesqenSpacing.xs,
-            end = VesqenSpacing.md,
+            end = VesqenSpacing.lg,
             bottom = VesqenSpacing.xl,
         ),
         horizontalArrangement = Arrangement.spacedBy(VesqenSpacing.md),
@@ -1443,7 +1446,7 @@ private fun <T> ChainOptionMenuButton(
                 .heightIn(min = 48.dp)
                 .testTag(testTag)
                 .semantics { stateDescription = value },
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(VesqenRadii.control),
             contentPadding = PaddingValues(
                 horizontal = VesqenSpacing.sm,
                 vertical = VesqenSpacing.xs,
@@ -1572,7 +1575,7 @@ private fun ChainMetricCard(
     val evidenceAction = stringResource(R.string.chain_evidence_details)
     val toggleState = evidenceToggleState(evidenceExpanded)
     val evidence = metric?.evidence
-    val value = rememberedTelemetryReading(evidence?.reading, unitDisplayMode)
+    val value = chainMetricDisplayValue(metricId, evidence?.reading, rememberedTelemetryReading(evidence?.reading, unitDisplayMode))
     val confidence = evidence?.let { telemetryConfidenceLabel(context, it) }
         ?: stringResource(R.string.chain_sampling_starting_short)
     val source = evidence?.let { telemetryEvidenceSource(context, it) }
@@ -1591,20 +1594,18 @@ private fun ChainMetricCard(
         null
     }
 
-    val shape = RoundedCornerShape(12.dp)
-    Surface(
+    // #416 L-8: a paper-raised card with a hairline like every other card, not a near-white block
+    // (DESIGN). A pinned card is marked by its Moss pin rather than a filled background.
+    PaperCard(
         modifier = Modifier
-            .fillMaxWidth()
             .testTag("vesqen.chain.metric.${metricId.value}")
-            // The click sits outside the Surface's own clip, so clip it to the card's corners.
-            .clip(shape)
+            // The click sits outside the card's own clip, so clip it to the card's corners.
+            .clip(RoundedCornerShape(VesqenRadii.surface))
             .clickable(onClickLabel = evidenceAction) { evidenceExpanded = !evidenceExpanded }
             .semantics(mergeDescendants = true) { stateDescription = toggleState },
-        shape = shape,
-        color = if (pinned) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = VesqenSpacing.md, vertical = VesqenSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // Keep changing readings out of the title row. A digit boundary must not wrap the
@@ -1613,7 +1614,7 @@ private fun ChainMetricCard(
                 evidence?.reading is TelemetryReading.Decimal
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                if (pinned) Icon(Icons.Filled.PushPin, stringResource(R.string.chain_pinned), Modifier.size(14.dp))
+                if (pinned) Icon(Icons.Filled.PushPin, stringResource(R.string.chain_pinned), Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                 Icon(if (evidenceExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                     null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -1928,7 +1929,8 @@ private fun ChainConfidenceChip(confidence: TelemetryConfidence?, label: String)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // #416 L-8: the summary's evidence style; labelSmall's wide eyebrow spacing breaks up Chinese.
+        Text(label, style = evidenceStyle(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 @Composable

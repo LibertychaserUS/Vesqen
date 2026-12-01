@@ -3,6 +3,7 @@ package io.github.sumirenokai.vesqen.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -89,6 +90,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -233,25 +235,50 @@ fun VesqenApp(viewModel: VesqenViewModel = viewModel(), openPremiumRequest: Int 
     } else {
         null
     }
+    val notificationRequests = remember(application) { NotificationPermissionRequests(application) }
+    fun notificationRationale(): Boolean = notificationPermission != null &&
+        context.findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, notificationPermission) } == true
+    fun notificationsGranted(): Boolean = notificationPermission == null ||
+        ContextCompat.checkSelfPermission(context, notificationPermission) == PackageManager.PERMISSION_GRANTED
+    // #416 P-4: set while a request from the notification banner is open, to whether Android gave a
+    // reason before it; saved, as the answer can arrive in a recreated activity.
+    var bannerRequestRationale by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.updateNotificationPermission(granted)
+        val rationaleBefore = bannerRequestRationale
+        bannerRequestRationale = null
+        if (rationaleBefore != null && notificationRequestWasNotShown(granted, rationaleBefore, notificationRationale())) {
+            openNotificationSettings(context)
+        }
+    }
+    fun requestNotifications(fromBanner: Boolean) {
+        val permission = notificationPermission ?: return
+        bannerRequestRationale = if (fromBanner) notificationRationale() else null
+        notificationRequests.markAsked()
+        notificationLauncher.launch(permission)
     }
     val musicLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val notificationsGranted = notificationPermission == null ||
-            ContextCompat.checkSelfPermission(context, notificationPermission) == PackageManager.PERMISSION_GRANTED
+        val notificationsGranted = notificationsGranted()
         viewModel.onMusicPermissionRequestResult(granted, notificationsGranted)
-        if (granted && notificationPermission != null && !notificationsGranted) {
-            notificationLauncher.launch(notificationPermission)
-        }
+        if (granted && !notificationsGranted) requestNotifications(fromBanner = false)
     }
     val musicFolderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { treeUri ->
         treeUri?.let(viewModel::addLibraryFolder)
+    }
+    // #416 P-4: adding a folder skips the music permission and the notification request after it.
+    val libraryFoldersAdded = viewModel.libraryFoldersAdded
+    LaunchedEffect(libraryFoldersAdded) {
+        if (libraryFoldersAdded > 0 &&
+            askForNotificationsAfterFolder(Build.VERSION.SDK_INT, notificationsGranted(), notificationRequests.asked)
+        ) {
+            requestNotifications(fromBanner = false)
+        }
     }
     val diagnosticRecorder = application.diagnosticRecorderOrNull
     val diagnosticExportScope = rememberCoroutineScope()
@@ -369,12 +396,10 @@ fun VesqenApp(viewModel: VesqenViewModel = viewModel(), openPremiumRequest: Int 
             )
         },
         onOpenNotificationSettings = {
-            context.startActivity(
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", context.packageName, null),
-                ),
-            )
+            when (notificationAccessRoute(Build.VERSION.SDK_INT, notificationRequests.asked, notificationRationale())) {
+                NotificationAccessRoute.REQUEST_PERMISSION -> requestNotifications(fromBanner = true)
+                NotificationAccessRoute.OPEN_NOTIFICATION_SETTINGS -> openNotificationSettings(context)
+            }
         },
         onRescan = viewModel::refreshLibrary,
         onAddLibraryFolder = { musicFolderLauncher.launch(null) },
@@ -1809,6 +1834,22 @@ private fun PhoneOrientationPolicy(
                 activity.requestedOrientation = originalOrientation
             }
         }
+    }
+}
+
+/**
+ * The app's own notification page (#416 P-4) instead of its details page, where the notification
+ * row had to be found. A system without that page gets the details page as before.
+ */
+private fun openNotificationSettings(context: Context) {
+    val notifications = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    try {
+        context.startActivity(notifications)
+    } catch (_: ActivityNotFoundException) {
+        context.startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+        )
     }
 }
 
