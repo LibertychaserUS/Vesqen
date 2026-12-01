@@ -38,12 +38,14 @@ export async function handleActivation(request, env, now, fetcher) {
   if ([...url.searchParams.keys()].length !== 1 || !SESSION.test(session ?? '')) return reply(400, {error:'INVALID_REQUEST'}, cors);
   if (!(await env.ACTIVATION_LIMITER.limit({key:'activation'})).success) return reply(429, {error:'RATE_LIMITED'}, cors);
   let found = await codeFor(env, session);
-  if (!found) {
+  if (found && found.revoked_at !== null) return reply(410, {error:'REVOKED'}, cors);
+  if (!found || !knownPaymentIntent(found.payment_intent)) {
     // The event may still be on its way; Stripe's own record decides whether this order is paid.
     const checkout = await stripeSession(env, session, fetcher);
-    if (checkout === null) return reply(404, {error:'NOT_FOUND'}, cors);
+    if (checkout === null || checkout.id !== session) return reply(404, {error:'NOT_FOUND'}, cors);
     if (!paid(checkout)) return reply(409, {error:'NOT_PAID'}, cors);
     found = await assign(env, checkout, now);
+    if (found?.paymentUnavailable) return reply(503, {error:'SERVICE_UNAVAILABLE'}, cors);
     if (!found) return reply(503, {error:'NO_CODES_LEFT'}, cors);
   }
   if (found.revoked_at !== null) return reply(410, {error:'REVOKED'}, cors);
@@ -59,11 +61,14 @@ async function webhook(request, env, now) {
   const object = event?.data?.object ?? {};
   switch (event?.type) {
     case 'checkout.session.completed':
-    case 'checkout.session.async_payment_succeeded':
+    case 'checkout.session.async_payment_succeeded': {
       if (!paid(object)) break;
+      const result = await assign(env, object, now);
+      if (result?.paymentUnavailable) return reply(503, {error:'SERVICE_UNAVAILABLE'});
       // An empty pool fails the delivery so Stripe retries once the owner adds codes.
-      if (!(await assign(env, object, now))) return reply(503, {error:'NO_CODES_LEFT'});
+      if (!result) return reply(503, {error:'NO_CODES_LEFT'});
       break;
+    }
     case 'charge.refunded':
       // Partial refunds keep the license; only a full refund revokes it.
       if (object.refunded === true) await revoke(env, object.payment_intent, 'refund', now);
@@ -78,29 +83,52 @@ async function webhook(request, env, now) {
 }
 
 function paid(session) {
-  return SESSION.test(session?.id ?? '') && session.mode === 'payment' && session.payment_status === 'paid';
+  return typeof session?.id === 'string' && SESSION.test(session.id) && session.mode === 'payment' && session.payment_status === 'paid';
+}
+
+function knownPaymentIntent(value) {
+  return typeof value === 'string' && PAYMENT_INTENT.test(value);
 }
 
 async function codeFor(env, order) {
-  const {results} = await env.DB.prepare('SELECT code, revoked_at FROM activation_codes WHERE order_id=?').bind(order).all();
+  const {results} = await env.DB.prepare('SELECT code, payment_intent, revoked_at FROM activation_codes WHERE order_id=?').bind(order).all();
   return results[0] ?? null;
 }
 
-/** One statement takes the next free code for an order that has none; a repeat does nothing. */
 async function assign(env, session, now) {
-  const paymentIntent = PAYMENT_INTENT.test(session.payment_intent ?? '') ? session.payment_intent : null;
-  await env.DB.batch([env.DB.prepare(`UPDATE activation_codes SET order_id=?1, payment_intent=?2, assigned_at=?3
-    WHERE (key_id, serial) = (SELECT key_id, serial FROM activation_codes
-      WHERE order_id IS NULL AND revoked_at IS NULL ORDER BY key_id, serial LIMIT 1)
-    AND NOT EXISTS (SELECT 1 FROM activation_codes WHERE order_id=?1)`).bind(session.id, paymentIntent, now)]);
-  return codeFor(env, session.id);
+  const paymentIntent = session.payment_intent;
+  if (!knownPaymentIntent(paymentIntent)) return {paymentUnavailable:true};
+  await env.DB.batch([
+    // Older orders could be assigned before a payment id was known. Tie them to the verified
+    // payment and apply any previously recorded revocation to the existing code.
+    env.DB.prepare(`UPDATE activation_codes SET payment_intent=?2,
+      revoked_at=COALESCE(revoked_at, (SELECT revoked_at FROM activation_payment_revocations WHERE payment_intent=?2)),
+      revoke_reason=COALESCE(revoke_reason, (SELECT revoke_reason FROM activation_payment_revocations WHERE payment_intent=?2))
+      WHERE order_id=?1 AND payment_intent IS NULL`).bind(session.id, paymentIntent),
+    env.DB.prepare(`UPDATE activation_codes SET order_id=?1, payment_intent=?2, assigned_at=?3
+      WHERE (key_id, serial) = (SELECT key_id, serial FROM activation_codes
+        WHERE order_id IS NULL AND revoked_at IS NULL ORDER BY key_id, serial LIMIT 1)
+      AND NOT EXISTS (SELECT 1 FROM activation_codes WHERE order_id=?1)
+      AND NOT EXISTS (SELECT 1 FROM activation_payment_revocations WHERE payment_intent=?2)`).bind(session.id, paymentIntent, now),
+  ]);
+  const existing = await codeFor(env, session.id);
+  if (existing) return existing;
+  const {results} = await env.DB.prepare('SELECT revoked_at FROM activation_payment_revocations WHERE payment_intent=?')
+    .bind(paymentIntent).all();
+  return results[0] ?? null;
 }
 
 async function revoke(env, paymentIntent, reason, now) {
-  if (!PAYMENT_INTENT.test(paymentIntent ?? '')) return;
+  if (!knownPaymentIntent(paymentIntent)) return;
   // The first reason stands; a dispute after a refund does not rewrite the record.
-  await env.DB.batch([env.DB.prepare(`UPDATE activation_codes SET revoked_at=?2, revoke_reason=?3
-    WHERE payment_intent=?1 AND revoked_at IS NULL`).bind(paymentIntent, now, reason)]);
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO activation_payment_revocations(payment_intent, revoked_at, revoke_reason)
+      VALUES(?, ?, ?) ON CONFLICT(payment_intent) DO NOTHING`).bind(paymentIntent, now, reason),
+    env.DB.prepare(`UPDATE activation_codes SET
+      revoked_at=(SELECT revoked_at FROM activation_payment_revocations WHERE payment_intent=?1),
+      revoke_reason=(SELECT revoke_reason FROM activation_payment_revocations WHERE payment_intent=?1)
+      WHERE payment_intent=?1 AND revoked_at IS NULL`).bind(paymentIntent),
+  ]);
 }
 
 async function stripeSession(env, id, fetcher) {

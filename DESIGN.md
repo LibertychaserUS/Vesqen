@@ -122,8 +122,8 @@ All text roles meet WCAG AA on every surface they use. Measured 2026-10-07 with 
 
 Labels on filled Moss buttons: 6.0:1 (white on `moss-deep`), 11.4:1 (`night` on `moss-bright`).
 
-- **Moss** (`moss-deep` light, `moss-bright` dark) marks primary actions, the selected tab, the playing row, progress and the ACTIVE and VERIFIED evidence states. `signal-moss` is the mark's own colour and appears only in the logo.
-- **Amber** is a recoverable warning, such as a recent-events warning. It never raises an evidence claim.
+- **Moss** (`moss-deep` light, `moss-bright` dark) marks primary actions, the selected bottom navigation item, the playing row, progress and the ACTIVE and VERIFIED evidence states. `signal-moss` is the mark's own colour and appears only in the logo.
+- **Amber** is a recoverable warning, such as a recent-events warning or the strict output stopped evidence chip. It never raises an evidence claim.
 - **Error** is a failure or destructive action only.
 - **Album tint.** Now's background, and an open album in Library, take the cover's dominant hue at fixed lightness and capped chroma (B §2.3), so `ink-muted` keeps at least 5.26:1 at every hue. Text, controls, chips, hairlines, navigation and the mini-player never follow the cover. No cover means plain `paper` or `night`.
 - **No dynamic colour.** Android wallpaper colours never change the mark or the meaning of evidence, warning or error states.
@@ -137,7 +137,7 @@ Labels on filled Moss buttons: 6.0:1 (white on `moss-deep`), 11.4:1 (`night` on 
 | Strict output starting | `BIT-PERFECT REQUESTED` | Moss outline |
 | Strict output on | `BIT-PERFECT ACTIVE` | Filled Moss, solid dot |
 | Verified by a signed record | `BIT-PERFECT VERIFIED` | Moss outline with shield; the record ID and method are always shown |
-| Strict output stopped | `STRICT OUTPUT STOPPED` | Error tone; the localized title says what happened and the body says why |
+| Strict output stopped | `STRICT OUTPUT STOPPED` | Amber outline and failure icon. The localized title and body explain why output stopped. |
 
 **The fixed-code rule.** Evidence chips show the same English code in every language, so the app, the website and bug reports use one vocabulary. The title and explanation beside a chip are localized and never repeat the chip.
 
@@ -180,7 +180,7 @@ Flat paper by default. Grouping comes from one paper-raised card with a 1 dp hai
 
 ### Library
 
-- Text tabs (Songs, Albums, Artists, Folders, Genres, Playlists) scroll horizontally; the selected tab is ink at weight 600 with a Moss underline.
+- Text tabs (Songs, Albums, Artists, Folders, Genres, Playlists) scroll horizontally. The selected tab uses Medium weight, ink text and a 2 dp ink underline. Other tabs use muted ink.
 - Header actions: search, sort, Favorites (heart) and a menu for adding folders and rescanning.
 - **Sort menu:** the current order gets a trailing check and a selected state; the A–Z index switch sits above the orders, set apart by a divider.
 - The search field is a 48 dp pill: the search icon and the clear button sit on the centres of its ends.
