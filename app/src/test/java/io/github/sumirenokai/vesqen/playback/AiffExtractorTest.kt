@@ -7,6 +7,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.source.SampleQueue
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.extractor.DefaultExtractorInput
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorOutput
@@ -124,8 +126,7 @@ class AiffExtractorTest {
         val seekMap = extract(file).seekMap
         val points = seekMap.getSeekPoints(500_000)
         assertEquals(0L, (points.first.position - DATA_OFFSET) % 4)
-        assertTrue(points.first.timeUs <= 500_000)
-        assertTrue(points.second.timeUs >= 500_000)
+        assertEquals(500_000L, points.first.timeUs)
 
         val extractor = AiffExtractor()
         val output = FakeOutput()
@@ -140,6 +141,51 @@ class AiffExtractorTest {
             pcm.copyOfRange((points.first.position - DATA_OFFSET).toInt(), pcm.size).swapped(2),
             output.track.pcm.toByteArray().copyOfRange(before, output.track.pcm.size()),
         )
+    }
+
+    @Test fun `a seek timestamps samples from the selected frame even when the requested time differs`() {
+        val rate = 44_100
+        val file = aiff(frames = rate, pcm = ByteArray(rate * 4))
+        val extractor = AiffExtractor()
+        val output = FakeOutput()
+        extractor.init(output)
+        extractor.drain(file, 0, maxRead = Int.MAX_VALUE)
+
+        val seekMap = checkNotNull(output.seekMap)
+        for (request in listOf(500_013L, 1_100_000L)) {
+            val before = output.track.samples.size
+            val point = seekMap.getSeekPoints(request).first
+            if (request < seekMap.durationUs) assertTrue(point.timeUs >= request)
+            extractor.seek(point.position, request)
+            extractor.drain(file, point.position, maxRead = Int.MAX_VALUE)
+            val actual = output.track.samples.drop(before)
+            assertEquals(point.timeUs, actual.first().timeUs)
+            actual.zipWithNext().forEach { (previous, next) -> assertEquals(previous.timeUs + 100_000L, next.timeUs) }
+        }
+    }
+
+    @Test fun `the first PCM sample after an unaligned seek survives Media3's sample queue`() {
+        val rate = 44_100
+        val file = aiff(rate = rate, frames = rate * 2, pcm = ByteArray(rate * 2 * 4))
+        val queue = SampleQueue.createWithoutDrm(DefaultAllocator(true, 65_536))
+        var map: SeekMap? = null
+        val extractor = AiffExtractor()
+        extractor.init(object : ExtractorOutput {
+            override fun track(id: Int, type: Int): TrackOutput = queue
+            override fun endTracks() = Unit
+            override fun seekMap(seekMap: SeekMap) { map = seekMap }
+        })
+        extractor.drain(file, 0, maxRead = Int.MAX_VALUE)
+
+        val request = 1_234_000L
+        val point = checkNotNull(map).getSeekPoints(request).first
+        queue.reset()
+        queue.setStartTimeUs(request)
+        extractor.seek(point.position, request)
+        extractor.drain(file, point.position, maxRead = Int.MAX_VALUE)
+
+        assertTrue(queue.firstTimestampUs in request..request + 1_000_000L / rate)
+        assertEquals(point.timeUs, queue.firstTimestampUs)
     }
 
     @Test fun `seek points stay inside the audio`() {
@@ -157,9 +203,11 @@ class AiffExtractorTest {
         extractor.init(output)
         extractor.drain(file, 0, maxRead = Int.MAX_VALUE)
         val first = output.track.pcm.size()
-        extractor.seek(0, 0)
+        val samplesBefore = output.track.samples.size
+        extractor.seek(0, 500_013)
         extractor.drain(file, 0, maxRead = Int.MAX_VALUE)
         assertEquals(first * 2, output.track.pcm.size())
+        assertEquals(0L, output.track.samples[samplesBefore].timeUs)
     }
 
     @Test fun `audio stops at the shorter of what COMM says and what SSND holds`() {
