@@ -38,7 +38,6 @@ import io.github.sumirenokai.vesqen.playback.PlaybackHistoryUpdate
 import io.github.sumirenokai.vesqen.playback.PlaybackSnapshot
 import io.github.sumirenokai.vesqen.playback.UsbOutputStatus
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -417,7 +416,7 @@ class VesqenViewModel(application: Application) : AndroidViewModel(application) 
                         if (contentUri != null) lyricsStore.remove(trackId, generation)
                     }
                 }
-            } catch (_: IOException) {
+            } catch (_: java.io.IOException) {
                 updateLibrary { it.copy(catalogMutationFailed = true) }
             } catch (_: SQLiteException) {
                 if (!catalogRebuiltSince(rebuildsBefore)) updateLibrary { it.copy(catalogMutationFailed = true) }
