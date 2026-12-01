@@ -14,8 +14,9 @@ import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Private, small SQLite store for the discoverable catalog. It contains only metadata and opaque
- * content URIs; no audio, artwork, or filesystem paths are copied into app storage.
+ * Private SQLite catalog of track metadata and source identifiers. Whole-storage scans persist
+ * absolute file paths and file URIs for tracks and optional cover art. Audio and artwork bytes
+ * stay in their source files.
  */
 internal class LibraryCatalogStore internal constructor(
     context: Context,
