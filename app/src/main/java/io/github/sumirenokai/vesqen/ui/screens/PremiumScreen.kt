@@ -22,8 +22,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +43,7 @@ import io.github.sumirenokai.vesqen.premium.ActivationState
 import io.github.sumirenokai.vesqen.premium.PremiumAccess
 import io.github.sumirenokai.vesqen.premium.PremiumState
 import io.github.sumirenokai.vesqen.ui.components.PaperCard
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 
 /**
@@ -66,8 +65,8 @@ fun PremiumScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.premium"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {
@@ -127,12 +126,13 @@ internal fun StrictOutputIntroductionDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.premium_strict_intro_title)) },
         text = {
-            Text(
-                stringResource(
-                    if (notCharging) R.string.premium_strict_intro_body_not_charging else R.string.premium_strict_intro_body,
-                ),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
+            ScrollableDialogBody {
+                Text(
+                    stringResource(
+                        if (notCharging) R.string.premium_strict_intro_body_not_charging else R.string.premium_strict_intro_body,
+                    ),
+                )
+            }
         },
         confirmButton = {
             TextButton(

@@ -9,22 +9,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -85,19 +78,27 @@ fun PrivacyPolicyScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.privacy"),
-            contentPadding = PaddingValues(
-                horizontal = VesqenSpacing.lg,
-                vertical = VesqenSpacing.md,
-            ),
+            // #416 L-13: the header sits outside the page margin, where every other secondary page
+            // has its back arrow and title; the policy keeps only its larger title.
+            contentPadding = PaddingValues(bottom = VesqenSpacing.md),
             verticalArrangement = Arrangement.spacedBy(VesqenSpacing.md),
         ) {
-            item { PrivacyPolicyHeader(onBack = onBack) }
+            item {
+                SettingsDetailHeader(
+                    title = stringResource(R.string.privacy_policy_title),
+                    backTag = "vesqen.privacy.back",
+                    onBack = onBack,
+                    titleStyle = MaterialTheme.typography.headlineLarge.pageTitle(),
+                    // Japanese at 200 % text needs three lines at 320 dp; the title was never cut.
+                    titleMaxLines = Int.MAX_VALUE,
+                )
+            }
             if (webUrl.isNotBlank()) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(VesqenSpacing.xs)) {
+                    Column(PolicyMargin, verticalArrangement = Arrangement.spacedBy(VesqenSpacing.xs)) {
                         OutlinedButton(
                             onClick = { browserUnavailable = !openInBrowser(context, webUrl) },
                             modifier = Modifier
@@ -123,34 +124,19 @@ fun PrivacyPolicyScreen(
                         text = stringResource(R.string.privacy_policy_unavailable),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error,
+                        modifier = PolicyMargin,
                     )
                 }
-                is PolicyDocumentState.Ready -> items(state.blocks) { block -> PolicyBlockView(block) }
+                is PolicyDocumentState.Ready -> items(state.blocks) { block ->
+                    Box(PolicyMargin) { PolicyBlockView(block) }
+                }
             }
         }
     }
 }
 
-@Composable
-private fun PrivacyPolicyHeader(onBack: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.size(48.dp).testTag("vesqen.privacy.back"),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.back),
-            )
-        }
-        Spacer(Modifier.width(VesqenSpacing.xs))
-        Text(
-            text = stringResource(R.string.privacy_policy_title),
-            style = MaterialTheme.typography.headlineLarge.pageTitle(),
-            modifier = Modifier.semantics { heading() },
-        )
-    }
-}
+/** The 24 dp page margin of the policy's text, which the header does not take. */
+private val PolicyMargin = Modifier.padding(horizontal = VesqenSpacing.lg)
 
 @Composable
 private fun PolicyBlockView(block: PolicyBlock) {

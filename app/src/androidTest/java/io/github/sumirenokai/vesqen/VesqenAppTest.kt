@@ -41,6 +41,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -64,12 +65,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.test.espresso.Espresso
@@ -174,6 +177,7 @@ import io.github.sumirenokai.vesqen.ui.screens.ChainScreen
 import io.github.sumirenokai.vesqen.ui.screens.ChainSummaryMetricIds
 import io.github.sumirenokai.vesqen.ui.theme.VesqenMotionPolicy
 import io.github.sumirenokai.vesqen.ui.screens.ChainNowPlaying
+import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 import io.github.sumirenokai.vesqen.ui.theme.VesqenTheme
 import io.github.sumirenokai.vesqen.verification.OutputVerificationRegistryState
 import io.github.sumirenokai.vesqen.verification.OutputVerificationMatch
@@ -982,6 +986,111 @@ class VesqenAppTest {
         composeRule.runOnIdle { assertEquals(7L, deletedId) }
     }
 
+    /**
+     * #416 L-6: Delete playlist, Cancel and Save did not fit one line at default text, so Save sat
+     * alone above the other two. Delete playlist now sits under the name and still asks first.
+     *
+     * Where all three fit one line, as in Chinese, the old row already kept Cancel and Save together.
+     * So the test first checks where Delete playlist is: above Save's line, which the old dialog fails
+     * in any language, and with its content on the name field's start edge. The old dialog tagged
+     * only Delete playlist, so Save and the field are found by their text and their action inside
+     * the dialog.
+     */
+    @Test
+    fun edit_playlist_keeps_cancel_and_save_on_one_line_with_delete_under_the_name() {
+        render(
+            state = VesqenUiState(
+                library = LibraryUiState(
+                    musicAccess = MusicAccess.GRANTED,
+                    tracks = sampleTracks,
+                    playlists = listOf(LibraryPlaylist(7, "Night", listOf(1L, 2L), 0, 0)),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("vesqen.library.mode.playlists").performScrollTo().performClick()
+        composeRule.onNodeWithText("Night").performClick()
+        composeRule.onNodeWithContentDescription(context.getString(R.string.edit_playlist)).performClick()
+        fun bounds(node: SemanticsNodeInteraction) = node.assertIsDisplayed().getUnclippedBoundsInRoot()
+        fun inDialog(matcher: SemanticsMatcher) = composeRule.onNode(matcher and hasAnyAncestor(isDialog()))
+        val field = bounds(inDialog(hasSetTextAction()))
+        val save = bounds(inDialog(hasText(context.getString(R.string.save))))
+        val delete = bounds(composeRule.onNodeWithTag("vesqen.library.playlist.delete"))
+        assertTrue("Delete playlist (${delete.bottom}) sits above the line of Save (${save.top})", delete.bottom <= save.top)
+        // Its content, the 24 dp icon and then the label after a 4 dp gap, starts on the field's edge;
+        // the button's own edge lies its padding further out. 1 dp allows for the icon and gap's rounding.
+        val label = bounds(
+            composeRule.onNode(
+                hasText(context.getString(R.string.delete_playlist)) and hasAnyAncestor(hasTestTag("vesqen.library.playlist.delete")),
+                useUnmergedTree = true,
+            ),
+        )
+        val contentStart = label.left - 24.dp - VesqenSpacing.xxs
+        assertEquals("Delete playlist ($contentStart) starts on the name field's edge (${field.left})", field.left.value, contentStart.value, 1f)
+
+        composeRule.onNodeWithTag("vesqen.library.playlist.edit-dialog").assertIsDisplayed()
+        val cancel = bounds(composeRule.onNodeWithTag("vesqen.library.playlist.cancel"))
+        assertEquals("Cancel and Save share a line", save.top.value, cancel.top.value, 1f)
+        assertTrue("Cancel comes before Save", cancel.right <= save.left)
+        assertClickablesAtLeast48Dp("Edit playlist dialog")
+        composeRule.onNodeWithTag("vesqen.library.playlist.delete").performClick()
+        composeRule.onNodeWithTag("vesqen.library.playlist.delete-confirm").assertIsDisplayed()
+    }
+
+    /**
+     * #416 L-7: choosing Playlists cut the first tab to "ongs", and choosing Songs again only brought
+     * the tab itself into view, so it touched the window's edge without its 24 dp margin.
+     */
+    @Test
+    fun library_tabs_bring_the_chosen_tab_into_view_with_its_margin() {
+        render(grantedState(tracks = sampleTracks), containerWidth = 360.dp, containerHeight = 720.dp)
+        fun tab(name: String) = composeRule.onNodeWithTag("vesqen.library.mode.$name")
+
+        tab("playlists").performSemanticsAction(SemanticsActions.OnClick)
+        tab("playlists").assertIsSelected()
+        val playlists = tab("playlists").getUnclippedBoundsInRoot()
+        assertEquals("Playlists keeps the 24 dp margin on the right", (360.dp - 24.dp).value, playlists.right.value, .5f)
+
+        // A tap on the part of Songs still showing, as a person would make it.
+        tab("songs").performSemanticsAction(SemanticsActions.OnClick)
+        tab("songs").assertIsSelected()
+        val songs = tab("songs").getUnclippedBoundsInRoot()
+        assertEquals("Songs keeps the 24 dp margin on the left", 24f, songs.left.value, .5f)
+    }
+
+    /**
+     * #416 L-7: the scroll counts from the start edge, which is the right one in a right-to-left
+     * layout. Taking each tab's left edge as its start sent the row to its end as the Library opened,
+     * so the selected Songs left the window, and choosing Playlists then sent the row back.
+     */
+    @Test
+    fun library_tabs_bring_the_chosen_tab_into_view_with_its_margin_right_to_left() {
+        render(
+            grantedState(tracks = sampleTracks), containerWidth = 360.dp, containerHeight = 720.dp,
+            layoutDirection = LayoutDirection.Rtl,
+        )
+        fun tab(name: String) = composeRule.onNodeWithTag("vesqen.library.mode.$name")
+
+        tab("songs").assertIsSelected()
+        assertEquals(
+            "Songs opens at the start, 24 dp from the right",
+            (360.dp - 24.dp).value, tab("songs").getUnclippedBoundsInRoot().right.value, .5f,
+        )
+
+        tab("playlists").performSemanticsAction(SemanticsActions.OnClick)
+        tab("playlists").assertIsSelected()
+        assertEquals(
+            "Playlists keeps the 24 dp margin on the left",
+            24f, tab("playlists").getUnclippedBoundsInRoot().left.value, .5f,
+        )
+
+        tab("songs").performSemanticsAction(SemanticsActions.OnClick)
+        tab("songs").assertIsSelected()
+        assertEquals(
+            "Songs keeps the 24 dp margin on the right",
+            (360.dp - 24.dp).value, tab("songs").getUnclippedBoundsInRoot().right.value, .5f,
+        )
+    }
+
     @Test
     fun catalog_mutation_failure_keeps_existing_library_rows_visible() {
         render(
@@ -1058,6 +1167,41 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.licenses").assertIsDisplayed()
         composeRule.onNodeWithTag("vesqen.licenses.back").performClick()
         composeRule.onNodeWithTag("vesqen.settings.footer").assertIsDisplayed()
+    }
+
+    /**
+     * #416 L-1: fillMaxWidth before widthIn left the 720 dp measure without effect on wide windows.
+     * Settings sits beside the navigation rail. About, Privacy policy and Licences are detail pages,
+     * which hide the rail and take the whole window, so each column is centred on its own container.
+     */
+    @Test
+    fun settings_and_its_pages_keep_a_centred_720dp_column_on_a_wide_window() {
+        val windowWidth = 900.dp
+        render(grantedState(), containerWidth = windowWidth, containerHeight = 720.dp)
+        fun assertCentredColumn(tag: String, besideRail: Boolean) {
+            val railShown = composeRule.onAllNodesWithTag("vesqen.nav.settings").fetchSemanticsNodes().isNotEmpty()
+            assertEquals("$tag sits beside the navigation rail", besideRail, railShown)
+            val containerCentre = ((if (besideRail) NavigationRailWidth else 0.dp) + windowWidth) / 2
+            val column = composeRule.onNodeWithTag(tag).assertWidthIsEqualTo(720.dp).getUnclippedBoundsInRoot()
+            val centre = (column.left + column.right) / 2
+            assertTrue("$tag is centred: $centre, expected $containerCentre", abs((centre - containerCentre).value) <= 1f)
+        }
+        composeRule.onNodeWithTag("vesqen.nav.settings").performClick()
+        assertCentredColumn("vesqen.settings", besideRail = true)
+
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.about"))
+        composeRule.onNodeWithTag("vesqen.settings.about").performClick()
+        assertCentredColumn("vesqen.about", besideRail = false)
+        composeRule.onNodeWithTag("vesqen.about.back").performClick()
+
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.privacy-policy"))
+        composeRule.onNodeWithTag("vesqen.settings.privacy-policy").performClick()
+        assertCentredColumn("vesqen.privacy", besideRail = false)
+        composeRule.onNodeWithTag("vesqen.privacy.back").performClick()
+
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.licenses"))
+        composeRule.onNodeWithTag("vesqen.settings.licenses").performClick()
+        assertCentredColumn("vesqen.licenses", besideRail = false)
     }
 
     @Test
@@ -1354,8 +1498,72 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.report.failure").assertIsDisplayed().assertTextEquals(context.getString(R.string.report_failure_no_app))
         composeRule.runOnIdle { reporter.emit(DeviceReportState.Sent(artifact, DeviceReportDelivery.EMAIL)) }
         composeRule.onNodeWithTag("vesqen.report.shared").assertIsDisplayed()
-        composeRule.onNodeWithTag("vesqen.report").performScrollToNode(hasTestTag("vesqen.report.start-over"))
-        composeRule.onNodeWithTag("vesqen.report.start-over").performClick()
+        // Start over sits with the send buttons, so it shows without scrolling (#416 L-14).
+        composeRule.onNodeWithTag("vesqen.report.start-over").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(DeviceReportState.Editing, reporter.snapshot.value.state) }
+    }
+
+    /**
+     * #416 L-14: the rule above the send buttons was the card's divider, inset on one side only, and
+     * Start over stood alone after the whole preview.
+     */
+    @Test
+    fun device_report_rule_keeps_the_page_margin_and_start_over_joins_the_send_buttons() {
+        val reporter = FakeDeviceReporter()
+        render(grantedState(), deviceReporter = reporter, reportUploadAvailable = false)
+        openDeviceReport()
+        val artifact = DeviceReportArtifact(("{\"schemaVersion\":1,\"x\":\"" + "a".repeat(45_000) + "\"}\n").toByteArray(Charsets.UTF_8))
+        composeRule.runOnIdle { reporter.emit(DeviceReportState.Preview(artifact)) }
+
+        val page = composeRule.onNodeWithTag("vesqen.report").getUnclippedBoundsInRoot()
+        val rule = composeRule.onNodeWithTag("vesqen.report.divider").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals("The rule keeps the 24 dp margin on the left", (page.left + 24.dp).value, rule.left.value, .5f)
+        assertEquals("The rule keeps the 24 dp margin on the right", (page.right - 24.dp).value, rule.right.value, .5f)
+
+        val email = composeRule.onNodeWithTag("vesqen.report.email").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val startOver = composeRule.onNodeWithTag("vesqen.report.start-over").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Start over sits under Share and Email", startOver.top >= email.bottom)
+        val pageCentre = (page.left + page.right) / 2
+        val startOverCentre = (startOver.left + startOver.right) / 2
+        assertTrue("Start over is centred", abs((startOverCentre - pageCentre).value) <= 1f)
+    }
+
+    /**
+     * #416 L-14: at 320 dp and 200% text the fixed area under the preview had no height limit. The
+     * stacked buttons, the Email note and Start over left the header and preview almost no height,
+     * and with an upload receipt the area outgrew the page: the header went and Email and Start over
+     * sat below the window with nothing to scroll.
+     */
+    @Test
+    fun device_report_keeps_its_header_and_start_over_reachable_at_320dp_and_200_percent_text() {
+        val reporter = FakeDeviceReporter()
+        render(
+            grantedState(), deviceReporter = reporter, reportUploadAvailable = true,
+            containerWidth = 320.dp, containerHeight = 533.dp, fontScale = 2f,
+        )
+        openDeviceReport()
+        val artifact = DeviceReportArtifact(("{\"schemaVersion\":1,\"x\":\"" + "a".repeat(45_000) + "\"}\n").toByteArray(Charsets.UTF_8))
+        // The header and preview keep at least the height the result and the actions take.
+        fun assertPreviewKeepsItsShare() {
+            val preview = composeRule.onNodeWithTag("vesqen.report").getUnclippedBoundsInRoot()
+            val actions = composeRule.onNodeWithTag("vesqen.report.actions").getUnclippedBoundsInRoot()
+            assertTrue(
+                "The preview (${preview.height}) is at least as tall as the actions (${actions.height})",
+                preview.height.value >= actions.height.value - .5f,
+            )
+        }
+        composeRule.runOnIdle { reporter.emit(DeviceReportState.Preview(artifact)) }
+        composeRule.onNodeWithTag("vesqen.report.back").assertIsDisplayed()
+        assertPreviewKeepsItsShare()
+
+        val receipt = "00000000-0000-4000-8000-000000000000"
+        composeRule.runOnIdle { reporter.emit(DeviceReportState.Sent(artifact, DeviceReportDelivery.UPLOAD, receipt)) }
+        composeRule.onNodeWithTag("vesqen.report.receipt").assertIsDisplayed()
+        composeRule.onNodeWithTag("vesqen.report.back").assertIsDisplayed()
+        assertPreviewKeepsItsShare()
+        // The result and the actions scroll inside their own area under the preview.
+        composeRule.onNodeWithTag("vesqen.report.email").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("vesqen.report.start-over").performScrollTo().assertIsDisplayed().performClick()
         composeRule.runOnIdle { assertEquals(DeviceReportState.Editing, reporter.snapshot.value.state) }
     }
 
@@ -1750,6 +1958,24 @@ class VesqenAppTest {
         composeRule.onNodeWithTag("vesqen.about.back").performClick()
         composeRule.onNodeWithTag("vesqen.settings").assertIsDisplayed()
         composeRule.onNodeWithTag("vesqen.nav.settings").assertIsSelected()
+    }
+
+    /**
+     * #416 L-13: the policy built its own header inside its 24 dp page margin, so the back arrow and
+     * title sat about 20 dp right of and below the About page it is opened from.
+     */
+    @Test
+    fun the_privacy_policy_header_sits_where_the_about_page_has_its_header() {
+        render(grantedState())
+        composeRule.onNodeWithTag("vesqen.nav.settings").performClick()
+        composeRule.onNodeWithTag("vesqen.settings").performScrollToNode(hasTestTag("vesqen.settings.about"))
+        composeRule.onNodeWithTag("vesqen.settings.about").performClick()
+        val about = composeRule.onNodeWithTag("vesqen.about.back").assertIsDisplayed().getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag("vesqen.about").performScrollToNode(hasTestTag("vesqen.about.privacy"))
+        composeRule.onNodeWithTag("vesqen.about.privacy").performClick()
+        val policy = composeRule.onNodeWithTag("vesqen.privacy.back").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals("The back arrows line up", about.left.value, policy.left.value, .5f)
+        assertEquals("The back arrows share their height", about.top.value, policy.top.value, .5f)
     }
 
     @Test
@@ -3055,6 +3281,45 @@ class VesqenAppTest {
             container.right <= codecLabel.left || codecLabel.right <= container.left,
         )
         composeRule.onAllNodesWithTag("vesqen.chain.summary").assertCountEquals(0)
+    }
+
+    /**
+     * #416 L-8: the advanced dashboard sat 16 dp in while the summary keeps 24 dp, and the file
+     * container read "flac" beside the codec label "FLAC".
+     */
+    @Test
+    fun chain_advanced_cards_keep_the_page_margin_and_show_the_container_in_capitals() {
+        val snapshot = chainTelemetrySnapshot().let { base ->
+            base.copy(
+                metrics = base.metrics + TelemetryMetric(
+                    id = TelemetryMetricCatalog.SOURCE_CONTAINER,
+                    section = TelemetrySection.SOURCE,
+                    evidence = TelemetryEvidence.Estimated(
+                        reading = TelemetryReading.Text("flac"),
+                        source = TelemetryDataSource(TelemetrySourceId("test.telemetry")),
+                        observedAtEpochMs = base.capturedAtEpochMs,
+                        observedAtElapsedRealtimeMs = base.capturedAtElapsedRealtimeMs,
+                        methodId = "library.filename_extension",
+                    ),
+                ),
+            )
+        }
+        render(
+            state = activePlaybackState(),
+            playbackTelemetry = FakePlaybackTelemetry(snapshot),
+            containerWidth = 360.dp,
+            containerHeight = 720.dp,
+        )
+        composeRule.onNodeWithTag("vesqen.nav.chain").performClick()
+        openAdvancedChain()
+
+        chainNode("vesqen.chain.metric.source.container")
+        composeRule.onNodeWithTag("vesqen.chain.metric-value.source.container", useUnmergedTree = true)
+            .assertTextEquals("FLAC")
+        val grid = composeRule.onNodeWithTag("vesqen.chain.metrics").getUnclippedBoundsInRoot()
+        val card = composeRule.onNodeWithTag("vesqen.chain.metric.source.container").getUnclippedBoundsInRoot()
+        assertEquals("24 dp to the left of the card", 24f, (card.left - grid.left).value, .5f)
+        assertEquals("24 dp to the right of the card", 24f, (grid.right - card.right).value, .5f)
     }
 
     @Test
@@ -4468,6 +4733,43 @@ class VesqenAppTest {
         assertEquals(listOf(1L, 2L), queuedTrackIds)
     }
 
+    /** #416 L-9: rows without vertical padding put large text right against their hairlines. */
+    @Test
+    fun track_rows_keep_their_titles_off_the_hairlines_at_200_percent_text() {
+        val tracks = listOf(
+            AudioTrack(
+                id = 21, contentUri = "content://media/external/audio/media/21", title = "Brass Lantern",
+                artist = "Otis Vale", album = "Copper Hours", albumArtist = "Otis Vale", durationMs = 240_000,
+                trackNumber = 1, dateModifiedSeconds = 200,
+            ),
+            AudioTrack(
+                id = 22, contentUri = "content://media/external/audio/media/22", title = "Slow Furnace",
+                artist = "Otis Vale", album = "Copper Hours", albumArtist = "Otis Vale", durationMs = 240_000,
+                trackNumber = 2, dateModifiedSeconds = 200,
+            ),
+        )
+        render(grantedState(tracks = tracks), fontScale = 2f)
+        fun assertTitleGap(title: String, minimum: Dp) {
+            val row = composeRule.onNodeWithTag("vesqen.library.track.21").getUnclippedBoundsInRoot()
+            val text = composeRule.onNode(
+                hasText(title) and hasAnyAncestor(hasTestTag("vesqen.library.track.21")),
+                useUnmergedTree = true,
+            ).getUnclippedBoundsInRoot()
+            assertTrue("$title starts ${text.top - row.top} below its row", text.top - row.top >= minimum)
+            assertTrue("$title ends ${row.bottom - text.bottom} above its row's end", row.bottom - text.bottom >= minimum)
+        }
+        assertTitleGap("Brass Lantern", 6.dp)
+
+        // A single album has no Recently added shelf, so it opens from the All albums list. Where
+        // 200% text leaves the title about 36 dp tall, an old 48 dp album row already kept about
+        // 6 dp on each side (a Honor on Android 9), so the song row above is the check that tells
+        // the old rows from the new ones.
+        composeRule.onNodeWithTag("vesqen.library.mode.albums").performClick()
+        composeRule.onNodeWithText("Copper Hours").performClick()
+        composeRule.onNodeWithTag("vesqen.library.album.title").assertTextEquals("Copper Hours")
+        assertTitleGap("Brass Lantern", 6.dp)
+    }
+
     @Test
     fun albums_show_the_recent_shelf_above_the_full_list_and_open_the_album_page() {
         fun track(id: Long, title: String, album: String, artist: String, number: Int, added: Long) = AudioTrack(
@@ -5169,6 +5471,7 @@ class VesqenAppTest {
         containerHeight: Dp = 720.dp,
         fontScale: Float? = null,
         darkTheme: Boolean = true,
+        layoutDirection: LayoutDirection = LayoutDirection.Ltr,
         motionPolicy: VesqenMotionPolicy = VesqenMotionPolicy(reduceMotion = true),
         versionName: String = BuildConfig.VERSION_NAME,
         versionCode: Int = BuildConfig.VERSION_CODE,
@@ -5250,15 +5553,17 @@ class VesqenAppTest {
                     )
                 }
                 val renderWithinSize: @Composable () -> Unit = {
-                    if (containerWidth == null) {
-                        app()
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .width(containerWidth)
-                                .height(containerHeight),
-                        ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                        if (containerWidth == null) {
                             app()
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(containerWidth)
+                                    .height(containerHeight),
+                            ) {
+                                app()
+                            }
                         }
                     }
                 }

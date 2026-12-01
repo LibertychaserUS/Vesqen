@@ -24,6 +24,7 @@ import io.github.sumirenokai.vesqen.telemetry.TelemetryUnavailableReason
 import io.github.sumirenokai.vesqen.telemetry.TelemetryUnit
 import io.github.sumirenokai.vesqen.ui.components.outputDeclarationLabelResource
 import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.abs
 
 internal sealed interface ChainObservationState {
@@ -612,6 +613,17 @@ internal fun localizedTelemetryText(context: Context, raw: String): String {
     val labels = items.map { item -> telemetryTextLabelResource(item.trim()) ?: return raw }
     return labels.joinToString(context.getString(R.string.chain_segment_list_separator)) { context.getString(it) }
 }
+
+/**
+ * #416 L-8: the container is read from the file's extension ("flac"); shown in capitals it reads like
+ * the codec label beside it ("FLAC"). Only a text reading changes, never the unavailable label.
+ */
+internal fun chainMetricDisplayValue(metricId: TelemetryMetricId, reading: TelemetryReading?, formatted: String): String =
+    if (metricId == TelemetryMetricCatalog.SOURCE_CONTAINER && reading is TelemetryReading.Text) {
+        formatted.uppercase(Locale.ROOT)
+    } else {
+        formatted
+    }
 
 /** The label of a text value a producer emits, or null when the text is shown as it is. */
 @StringRes

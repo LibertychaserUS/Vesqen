@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -16,11 +18,15 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -88,6 +94,43 @@ class ChainCustomizerTest {
     }
 
     private fun node(tag: String): SemanticsNodeInteraction = composeRule.onNodeWithTag(tag)
+
+    /** #416 L-6: Reset dashboard? asks like the other destructive confirmations, through the shared dialog. */
+    @Test
+    fun resettingTheDashboardAsksThroughTheDestructiveConfirmation() {
+        var resets = 0
+        var error = Color.Unspecified
+        composeRule.setContent {
+            VesqenTheme {
+                error = MaterialTheme.colorScheme.error
+                ChainCustomizerSheet(
+                    preferences = ChainDashboardPreferences().normalized(),
+                    onPreferencesChanged = {},
+                    onReset = { resets++ },
+                    onDismiss = {},
+                )
+            }
+        }
+        node("vesqen.chain.customizer.metrics").performScrollToNode(hasTestTag("vesqen.chain.reset"))
+        node("vesqen.chain.reset").performClick()
+        // ConfirmDestructiveDialog puts the tag it is given on the dialog itself and its own .confirm
+        // and .cancel buttons inside it. The old dialog had the tag on its Reset button, in Moss.
+        val dialog = "vesqen.chain.reset-confirm"
+        node(dialog).assertIsDisplayed().assert(hasAnyAncestor(isDialog()))
+        node("$dialog.confirm").assert(hasAnyAncestor(hasTestTag(dialog)))
+        node("$dialog.cancel").assert(hasAnyAncestor(hasTestTag(dialog)))
+        val reset = composeRule.onNode(
+            hasText(context.getString(R.string.reset)) and hasAnyAncestor(hasTestTag("$dialog.confirm")),
+            useUnmergedTree = true,
+        )
+        assertEquals("Reset is in the error colour", error, textLayout(reset).layoutInput.style.color)
+        node("vesqen.chain.reset-confirm.cancel").performClick()
+        composeRule.runOnIdle { assertEquals(0, resets) }
+        node("vesqen.chain.reset").performClick()
+        node("vesqen.chain.reset-confirm.confirm").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.runOnIdle { assertEquals(1, resets) }
+        composeRule.onAllNodesWithTag("vesqen.chain.reset-confirm").assertCountEquals(0)
+    }
 
     private fun select(id: TelemetryMetricId) = node("vesqen.chain.customizer.select.${id.value}")
 
