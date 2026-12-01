@@ -49,8 +49,8 @@ fun LicensesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag(if (selected == null) "vesqen.licenses" else "vesqen.licenses.detail"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {
@@ -79,7 +79,7 @@ fun LicensesScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
             } else {
-                item { SettingsDetailHeader(selected.name, "vesqen.licenses.detail.back") { selectedId = null } }
+                item { SettingsDetailHeader(selected.name, "vesqen.licenses.detail.back", onBack = { selectedId = null }) }
                 if (selected.version.isNotBlank()) item { LicensesMessage(selected.version) }
                 selected.licenses.forEachIndexed { index, license ->
                     item { LicenseText(license.name, license.text, Modifier.testTag("vesqen.licenses.text.$index")) }

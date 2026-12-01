@@ -3,6 +3,7 @@ package io.github.sumirenokai.vesqen.ui.screens
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +19,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,11 +54,17 @@ import io.github.sumirenokai.vesqen.reports.DeviceReportState
 import io.github.sumirenokai.vesqen.reports.DeviceReporter
 import io.github.sumirenokai.vesqen.ui.components.PaperCard
 import io.github.sumirenokai.vesqen.ui.components.PaperDivider
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.components.EqualButtons
+import io.github.sumirenokai.vesqen.ui.components.scrollEdgeFade
+import io.github.sumirenokai.vesqen.ui.theme.LocalVesqenColors
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 
 /** One preview item holds about this many characters, so long reports stay fast to scroll. */
 private const val PreviewChunkLength = 4_000
+
+/** The result and the send buttons take at most this share of the page, the rest is the preview. */
+private const val ReportActionsShare = 0.5f
 
 /**
  * #69: the user picks the groups, reads the complete report exactly as it will be sent, and only
@@ -78,7 +86,7 @@ fun DeviceReportScreen(
     val discardOnBack = report != null && state !is DeviceReportState.Sending
     BackHandler(enabled = discardOnBack) { deviceReporter.discard() }
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.fillMaxHeight().fillMaxWidth().widthIn(max = 720.dp)) {
+        Column(Modifier.fillMaxHeight().widthIn(max = 720.dp).fillMaxWidth()) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -116,24 +124,35 @@ fun DeviceReportScreen(
                     }
                 } else {
                     reportPreview(report)
-                    item {
-                        TextButton(
-                            onClick = deviceReporter::discard,
-                            enabled = state !is DeviceReportState.Sending,
-                            modifier = Modifier
-                                .padding(horizontal = VesqenSpacing.lg, vertical = VesqenSpacing.sm)
-                                .heightIn(min = 48.dp)
-                                .testTag("vesqen.report.start-over"),
-                        ) { Text(stringResource(R.string.report_start_over)) }
-                    }
                 }
             }
             // #35: the result and the send buttons stay below the preview. A 45 kB report used to need
             // about 20 swipes before Upload appeared.
             if (report != null) {
-                PaperDivider()
-                ReportResult(state)
-                ReportActions(state, uploadAvailable, deviceReporter)
+                // #416 L-14: a page rule keeps the page margin on both sides; PaperDivider is the
+                // inset rule between rows of a card.
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = VesqenSpacing.lg).testTag("vesqen.report.divider"),
+                    thickness = 1.dp,
+                    color = LocalVesqenColors.current.hairline,
+                )
+                // #416 L-14: at 320 dp and 200% text the stacked buttons, the Email note and Start over
+                // took most of the page, and an upload receipt pushed the buttons off it with nothing
+                // to scroll, leaving the header and preview no height. The result and the actions now
+                // take at most half the page, as the Library's notices do, and scroll inside it; the
+                // rule above stays put and an edge fades while more lies past it.
+                val actionsScroll = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .atMostShareOfRemainingHeight(ReportActionsShare)
+                        .scrollEdgeFade(actionsScroll, Orientation.Vertical, length = VesqenSpacing.md)
+                        .verticalScroll(actionsScroll)
+                        .testTag("vesqen.report.actions"),
+                ) {
+                    ReportResult(state)
+                    ReportActions(state, uploadAvailable, deviceReporter)
+                }
             }
         }
     }
@@ -301,6 +320,16 @@ private fun ReportActions(state: DeviceReportState, uploadAvailable: Boolean, de
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // #416 L-14: Start over belongs with the other actions on this report instead of standing
+        // alone between the preview and the buttons. The note stays next to the Email button it explains.
+        TextButton(
+            onClick = deviceReporter::discard,
+            enabled = idle,
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .heightIn(min = 48.dp)
+                .testTag("vesqen.report.start-over"),
+        ) { Text(stringResource(R.string.report_start_over)) }
     }
 }
 
@@ -340,10 +369,7 @@ internal fun CrashPromptDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.crash_prompt_title)) },
         text = {
-            Text(
-                stringResource(R.string.crash_prompt_body),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
+            ScrollableDialogBody { Text(stringResource(R.string.crash_prompt_body)) }
         },
         confirmButton = {
             TextButton(
