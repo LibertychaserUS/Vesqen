@@ -6,10 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.playback.ScreenOffKeepAliveSettings
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 
 /** D13 (#333): null where Vesqen's own USB output is not built in. */
 internal val LocalScreenOffKeepAlive = staticCompositionLocalOf<ScreenOffKeepAliveSettings?> { null }
@@ -38,7 +36,7 @@ internal fun ScreenOffPlaybackDialog(
         onDismissRequest = onNotNow,
         title = { Text(stringResource(R.string.screen_off_guidance_title)) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            ScrollableDialogBody {
                 Text(stringResource(R.string.screen_off_guidance_body))
             }
         },

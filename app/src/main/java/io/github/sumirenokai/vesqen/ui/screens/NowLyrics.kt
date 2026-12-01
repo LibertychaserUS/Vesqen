@@ -14,6 +14,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -60,13 +63,18 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
@@ -169,7 +177,8 @@ internal fun NowLyricsPane(
             }
             is TrackLyrics.None -> LyricsMessage(
                 title = stringResource(R.string.lyrics_none),
-                body = if (lyrics.folderHint) stringResource(R.string.lyrics_folder_hint) else null,
+                body = null,
+                hint = if (lyrics.folderHint) stringResource(R.string.lyrics_folder_hint) else null,
                 onImportLyrics = onImportLyrics,
             )
             is TrackLyrics.Unreadable -> LyricsMessage(
@@ -181,6 +190,7 @@ internal fun NowLyricsPane(
                         UnreadableReason.ReadFailed -> R.string.lyrics_read_failed_body
                     },
                 ),
+                hint = null,
                 onImportLyrics = onImportLyrics,
             )
         }
@@ -470,38 +480,111 @@ private fun PlainLyrics(lyrics: Lyrics.Plain) {
     }
 }
 
+/**
+ * A message in place of lyrics: a title, the reason ([body]), an optional [hint] and Import lyrics.
+ * On a short stage the message gives way in steps so the 48 dp button stays whole (#416 L-5); see
+ * [lyricsMessageForm]. Whatever still does not fit scrolls.
+ */
 @Composable
-private fun LyricsMessage(title: String, body: String?, onImportLyrics: (() -> Unit)?) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(VesqenSpacing.md)
-            .testTag("vesqen.now.lyrics.message"),
-        verticalArrangement = Arrangement.spacedBy(VesqenSpacing.sm, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.semantics { heading() },
-        )
-        body?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
+private fun LyricsMessage(title: String, body: String?, hint: String?, onImportLyrics: (() -> Unit)?) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val titleStyle = MaterialTheme.typography.titleMedium
+        val bodyStyle = MaterialTheme.typography.bodyMedium
+        val buttonLabel = stringResource(R.string.lyrics_import)
+        val buttonStyle = MaterialTheme.typography.labelLarge
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val form = with(density) {
+            // Measured at the roomy width, the narrower one, so a tighter form never gains a line.
+            val width = (maxWidth - LyricsMessageRoomy.padding * 2).roundToPx().coerceAtLeast(0)
+            fun height(text: String?, style: TextStyle, maxWidth: Int = width): Int =
+                text?.let { measurer.measure(it, style, constraints = Constraints(maxWidth = maxWidth)).size.height } ?: 0
+            val buttonPadding = ButtonDefaults.ContentPadding
+            val buttonLabelWidth = (width - (buttonPadding.calculateStartPadding(layoutDirection) +
+                buttonPadding.calculateEndPadding(layoutDirection)).roundToPx()).coerceAtLeast(0)
+            val buttonHeight = if (onImportLyrics == null) 0 else maxOf(
+                48.dp.roundToPx(),
+                height(buttonLabel, buttonStyle, buttonLabelWidth) +
+                    (buttonPadding.calculateTopPadding() + buttonPadding.calculateBottomPadding()).roundToPx(),
+            )
+            lyricsMessageForm(
+                availablePx = maxHeight.roundToPx(),
+                titlePx = height(title, titleStyle),
+                bodyPx = height(body, bodyStyle),
+                hintPx = height(hint, bodyStyle),
+                buttonPx = buttonHeight,
+                density = this,
             )
         }
-        onImportLyrics?.let { importLyrics ->
-            OutlinedButton(
-                onClick = importLyrics,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.now.lyrics.import"),
-            ) { Text(stringResource(R.string.lyrics_import)) }
+        val spacing = if (form.tight) LyricsMessageTight else LyricsMessageRoomy
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(spacing.padding)
+                .testTag("vesqen.now.lyrics.message"),
+            verticalArrangement = Arrangement.spacedBy(spacing.gap, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = title,
+                style = titleStyle,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            listOfNotNull(body?.takeIf { form.body }, hint?.takeIf { form.hint }).forEach { text ->
+                Text(
+                    text = text,
+                    style = bodyStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            onImportLyrics?.let { importLyrics ->
+                OutlinedButton(
+                    onClick = importLyrics,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.now.lyrics.import"),
+                ) { Text(buttonLabel) }
+            }
         }
     }
+}
+
+private class LyricsMessageSpacing(val padding: Dp, val gap: Dp)
+
+private val LyricsMessageRoomy = LyricsMessageSpacing(padding = VesqenSpacing.md, gap = VesqenSpacing.sm)
+private val LyricsMessageTight = LyricsMessageSpacing(padding = VesqenSpacing.xs, gap = VesqenSpacing.xs)
+
+/** The lyrics message's forms, from the whole message to the least that keeps Import lyrics whole. */
+internal enum class LyricsMessageForm(val hint: Boolean, val body: Boolean, val tight: Boolean) {
+    FULL(hint = true, body = true, tight = false),
+    WITHOUT_HINT(hint = false, body = true, tight = false),
+    TIGHT(hint = false, body = true, tight = true),
+    TITLE_AND_BUTTON(hint = false, body = false, tight = true),
+}
+
+/**
+ * #416 L-5: the first form that fits [availablePx]. The folder hint goes first, as it only explains
+ * where lyrics are looked for; then the spacing tightens from 16/12 dp to 8/8 dp; last the reason
+ * goes, so the title and the 48 dp button stay whole. Heights are in pixels, 0 for an absent part.
+ * Without a button there is nothing to keep whole, so the message stays complete and scrolls.
+ */
+internal fun lyricsMessageForm(
+    availablePx: Int,
+    titlePx: Int,
+    bodyPx: Int,
+    hintPx: Int,
+    buttonPx: Int,
+    density: Density,
+): LyricsMessageForm {
+    if (buttonPx == 0) return LyricsMessageForm.FULL
+    return LyricsMessageForm.entries.firstOrNull { form ->
+        val spacing = if (form.tight) LyricsMessageTight else LyricsMessageRoomy
+        val parts = listOf(titlePx, if (form.body) bodyPx else 0, if (form.hint) hintPx else 0, buttonPx).filter { it > 0 }
+        val needed = with(density) { spacing.padding.roundToPx() * 2 + spacing.gap.roundToPx() * (parts.size - 1) } + parts.sum()
+        needed <= availablePx
+    } ?: LyricsMessageForm.TITLE_AND_BUTTON
 }
 
 private suspend fun LazyListState.centerItem(index: Int, animate: Boolean) {

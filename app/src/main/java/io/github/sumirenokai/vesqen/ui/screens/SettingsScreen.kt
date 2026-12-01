@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -111,8 +112,8 @@ fun SettingsScreen(
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 720.dp)
+                .fillMaxWidth()
                 .testTag("vesqen.settings"),
             contentPadding = PaddingValues(bottom = VesqenSpacing.xl),
         ) {
@@ -456,9 +457,19 @@ private fun SettingsTitle() {
     }
 }
 
-/** Header for pages opened from Settings: back arrow and a page title. */
+/**
+ * Header for pages opened from Settings: back arrow and a page title. [titleStyle] and
+ * [titleMaxLines] change the title only; the privacy policy keeps its larger title, which it never
+ * cut short, in the same place as every other page (#416 L-13).
+ */
 @Composable
-internal fun SettingsDetailHeader(title: String, backTag: String, onBack: () -> Unit) {
+internal fun SettingsDetailHeader(
+    title: String,
+    backTag: String,
+    onBack: () -> Unit,
+    titleStyle: TextStyle = MaterialTheme.typography.headlineSmall.pageTitle(),
+    titleMaxLines: Int = 2,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -472,8 +483,8 @@ internal fun SettingsDetailHeader(title: String, backTag: String, onBack: () -> 
         Spacer(Modifier.width(VesqenSpacing.xs))
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineSmall.pageTitle(),
-            maxLines = 2,
+            style = titleStyle,
+            maxLines = titleMaxLines,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },
         )

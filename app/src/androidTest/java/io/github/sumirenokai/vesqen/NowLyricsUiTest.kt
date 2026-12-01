@@ -2,7 +2,9 @@ package io.github.sumirenokai.vesqen
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -39,10 +42,14 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sumirenokai.vesqen.library.AudioTrack
 import io.github.sumirenokai.vesqen.lyrics.ImportedLyrics
@@ -53,6 +60,7 @@ import io.github.sumirenokai.vesqen.lyrics.TrackLyrics
 import io.github.sumirenokai.vesqen.lyrics.UnreadableReason
 import io.github.sumirenokai.vesqen.playback.PlaybackSnapshot
 import io.github.sumirenokai.vesqen.ui.formatDuration
+import io.github.sumirenokai.vesqen.ui.screens.NowLyricsPane
 import io.github.sumirenokai.vesqen.ui.screens.NowLyricsState
 import io.github.sumirenokai.vesqen.ui.screens.NowScreen
 import io.github.sumirenokai.vesqen.ui.theme.VesqenMotionPolicy
@@ -421,6 +429,65 @@ class NowLyricsUiTest {
         compose.onNodeWithText(context.getString(R.string.lyrics_folder_hint)).assertIsDisplayed()
         compose.onNodeWithTag("vesqen.now.lyrics.import").performClick()
         assertEquals(listOf(track.id), imports)
+    }
+
+    /**
+     * #416 L-5: on a 320 dp phone the folder hint pushed Import lyrics half out of the stage. The hint
+     * now gives way first, so the button stays whole and keeps its 48 dp target.
+     *
+     * The pane gets its stage directly, as wide as on a 320 dp phone and too short for the whole
+     * message in every language: system bars and the rest of Now would make the stage's height
+     * differ between devices and API levels. The test first checks that the old message, with the
+     * hint and its 16 dp padding and 12 dp gaps, would end the button past that stage, so it cannot
+     * pass where the old message would have fitted.
+     */
+    @Test
+    fun aShortStageKeepsImportLyricsWhole() {
+        // 24 dp page margins on each side of a 320 dp window.
+        val stageWidth = 320.dp - 48.dp
+        // At this width the hint takes two or three lines in every language, so the old message needs
+        // 150 dp or more; even a one-line title and hint would need 16 + 22 + 12 + 23 + 12 + 48 dp.
+        val stageHeight = 120.dp
+        var oldButtonEnd = 0.dp
+        compose.setContent {
+            VesqenTheme(darkTheme = true) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f)) {
+                    val measurer = rememberTextMeasurer()
+                    val typography = MaterialTheme.typography
+                    with(LocalDensity.current) {
+                        val textWidth = (stageWidth - 32.dp).roundToPx()
+                        fun height(text: String, style: TextStyle) =
+                            measurer.measure(text, style, constraints = Constraints(maxWidth = textWidth)).size.height.toDp()
+                        oldButtonEnd = 16.dp + height(context.getString(R.string.lyrics_none), typography.titleMedium) +
+                            12.dp + height(context.getString(R.string.lyrics_folder_hint), typography.bodyMedium) + 12.dp + 48.dp
+                    }
+                    Box(Modifier.size(stageWidth, stageHeight)) {
+                        NowLyricsPane(
+                            lyrics = TrackLyrics.None(folderHint = true),
+                            positionMs = 0L,
+                            durationMs = track.durationMs,
+                            isPlaying = false,
+                            canSeek = true,
+                            motionPolicy = VesqenMotionPolicy(reduceMotion = true),
+                            onSeek = {},
+                            onImportLyrics = {},
+                            onShowCover = {},
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+        }
+
+        val stage = compose.onNodeWithTag("vesqen.now.lyrics").getUnclippedBoundsInRoot()
+        assertTrue(
+            "The old message ends Import lyrics at $oldButtonEnd, past the ${stage.height} stage",
+            oldButtonEnd > stage.height + .5.dp,
+        )
+        compose.onNodeWithText(context.getString(R.string.lyrics_none)).assertIsDisplayed()
+        val button = compose.onNodeWithTag("vesqen.now.lyrics.import").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Import lyrics is ${button.height} tall", button.height >= 48.dp - .5.dp)
+        assertTrue("Import lyrics ($button) lies wholly inside the stage ($stage)", button.top >= stage.top && button.bottom <= stage.bottom + .5.dp)
     }
 
     @Test

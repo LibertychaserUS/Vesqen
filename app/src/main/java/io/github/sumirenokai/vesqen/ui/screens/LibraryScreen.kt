@@ -40,6 +40,7 @@ import io.github.sumirenokai.vesqen.ui.rememberStorageScanFlow
 import io.github.sumirenokai.vesqen.ui.theme.VesqenDataStyle
 import java.util.Locale
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.foundation.rememberScrollState
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -82,6 +84,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -109,6 +112,9 @@ import kotlinx.coroutines.withContext
 import io.github.sumirenokai.vesqen.library.LibraryTitleIndex
 import io.github.sumirenokai.vesqen.library.libraryTitleKeys
 import io.github.sumirenokai.vesqen.ui.components.ConfirmDestructiveDialog
+import io.github.sumirenokai.vesqen.ui.components.DialogBodyTextButton
+import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
+import io.github.sumirenokai.vesqen.ui.components.scrollEdgeFade
 import io.github.sumirenokai.vesqen.ui.components.LibraryAlphabetIndex
 import io.github.sumirenokai.vesqen.ui.components.LibraryTrackList
 import io.github.sumirenokai.vesqen.ui.components.SheetWithoutNavigationBand
@@ -117,8 +123,12 @@ import io.github.sumirenokai.vesqen.ui.components.hairlineBelow
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -127,6 +137,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -136,6 +148,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.library.ArtistSplitSettings
@@ -159,6 +172,7 @@ import io.github.sumirenokai.vesqen.ui.components.TextTab
 import io.github.sumirenokai.vesqen.ui.components.TrackRow
 import io.github.sumirenokai.vesqen.ui.components.VesqenEmptyState
 import io.github.sumirenokai.vesqen.ui.theme.VesqenRadii
+import io.github.sumirenokai.vesqen.ui.theme.VesqenMotion
 import io.github.sumirenokai.vesqen.ui.theme.VesqenMotionPolicy
 import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 import io.github.sumirenokai.vesqen.ui.theme.TopLevelTitleAutoSize
@@ -524,6 +538,7 @@ fun LibraryScreen(
                 browseMode = browseMode,
                 favoritesOnly = favoritesOnly,
                 trackCount = filteredTracks.size,
+                reduceMotion = appliedMotionPolicy.reduceMotion,
                 onBrowseModeChanged = { mode ->
                     favoritesOnly = false
                     browseModeName = mode.name
@@ -926,6 +941,7 @@ private fun LibraryBrowseTabs(
     browseMode: LibraryBrowseMode,
     favoritesOnly: Boolean,
     trackCount: Int,
+    reduceMotion: Boolean,
     onBrowseModeChanged: (LibraryBrowseMode) -> Unit,
 ) {
     if (favoritesOnly) {
@@ -938,6 +954,18 @@ private fun LibraryBrowseTabs(
         return
     }
     val hairline = LocalVesqenColors.current.hairline
+    // #416 L-7: the row's 24 dp margin lies inside the scroll, and bringing only the selected tab into
+    // view cut "Songs" to "ongs" after Playlists and left it on the screen edge when chosen again. The
+    // row now scrolls the tab and its margin into view itself, from where each tab was placed.
+    val scroll = rememberScrollState()
+    val margin = with(LocalDensity.current) { LibraryTabMargin.roundToPx() }
+    val layoutDirection = LocalLayoutDirection.current
+    val tabSpans = remember { mutableStateMapOf<LibraryBrowseMode, Pair<Int, Int>>() }
+    LaunchedEffect(browseMode) {
+        val (start, end) = snapshotFlow { tabSpans[browseMode]?.takeIf { scroll.viewportSize > 0 } }.filterNotNull().first()
+        val target = libraryTabScrollTarget(start, end, margin, scroll.value, scroll.viewportSize, scroll.maxValue)
+        if (reduceMotion) scroll.scrollTo(target) else scroll.animateScrollTo(target, tween(VesqenMotion.StateChangeMillis))
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -945,8 +973,10 @@ private fun LibraryBrowseTabs(
                 val y = size.height - .5.dp.toPx()
                 drawLine(hairline, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
             }
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = VesqenSpacing.lg)
+            // Only the side with more tabs beyond it fades, so a cut label reads as more to scroll.
+            .scrollEdgeFade(scroll, Orientation.Horizontal, length = LibraryTabMargin)
+            .horizontalScroll(scroll)
+            .padding(horizontal = LibraryTabMargin)
             .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -955,10 +985,51 @@ private fun LibraryBrowseTabs(
                 label = stringResource(mode.labelResource()),
                 selected = mode == browseMode,
                 onClick = { onBrowseModeChanged(mode) },
-                modifier = Modifier.testTag("vesqen.library.mode.${mode.name.lowercase()}"),
+                modifier = Modifier
+                    .onPlaced { placed ->
+                        val row = placed.parentLayoutCoordinates ?: return@onPlaced
+                        val start = libraryTabStart(
+                            x = placed.positionInParent().x.roundToInt(),
+                            width = placed.size.width,
+                            rowWidth = row.size.width,
+                            margin = margin,
+                            layoutDirection = layoutDirection,
+                        )
+                        val span = start to start + placed.size.width
+                        if (tabSpans[mode] != span) tabSpans[mode] = span
+                    }
+                    .testTag("vesqen.library.mode.${mode.name.lowercase()}"),
             )
         }
     }
+}
+
+private val LibraryTabMargin = VesqenSpacing.lg
+
+/**
+ * #416 L-7: how far a tab begins from the start of the scrolled content, its [margin] included.
+ * [x] is the tab's left edge inside the row of [rowWidth], as placement reports it in either layout
+ * direction. ScrollState counts from the start edge, which is the right one in a right-to-left
+ * layout, so there the tab's start is its distance from the row's right edge.
+ */
+internal fun libraryTabStart(x: Int, width: Int, rowWidth: Int, margin: Int, layoutDirection: LayoutDirection): Int =
+    margin + if (layoutDirection == LayoutDirection.Rtl) rowWidth - x - width else x
+
+/**
+ * #416 L-7: where the tab row scrolls so the tab from [start] to [end] (from the content's start
+ * edge, see [libraryTabStart]) shows whole with [margin] on both sides. A tab already in view keeps
+ * the row still. With the row's own margin equal to [margin], the first tab scrolls to 0 and the
+ * last to [max]. A tab wider than the window shows its start.
+ */
+internal fun libraryTabScrollTarget(start: Int, end: Int, margin: Int, current: Int, viewport: Int, max: Int): Int {
+    val wantedStart = start - margin
+    val wantedEnd = end + margin
+    val target = when {
+        wantedStart < current -> wantedStart
+        wantedEnd > current + viewport -> minOf(wantedEnd - viewport, wantedStart)
+        else -> current
+    }
+    return target.coerceIn(0, max.coerceAtLeast(0))
 }
 
 @Composable
@@ -1324,6 +1395,8 @@ private fun AlbumPage(
     }
 }
 
+private val AlbumTrackTextPadding = 6.dp
+
 @Composable
 private fun AlbumTrackRow(
     number: Int,
@@ -1364,7 +1437,9 @@ private fun AlbumTrackRow(
         )
         Text(
             text = title,
-            modifier = Modifier.weight(1f),
+            // #416 L-9: the space above and below the title keeps large text off the hairlines. It
+            // sits on the title, not the row, so the 48 dp button keeps the row at 48 dp at default text.
+            modifier = Modifier.weight(1f).padding(vertical = AlbumTrackTextPadding),
             style = MaterialTheme.typography.bodyMedium,
             color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -1552,26 +1627,37 @@ private fun PlaylistEditDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.edit_playlist)) },
-        text = { PlaylistNameField(name, taken) { name = it } },
-        confirmButton = {
-            TextButton(onClick = { onRename(name) }, enabled = name.isNotBlank() && !taken, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            Row {
-                TextButton(
+        text = {
+            ScrollableDialogBody(verticalArrangement = Arrangement.spacedBy(VesqenSpacing.xs)) {
+                PlaylistNameField(name, taken) { name = it }
+                // #416 L-6: Delete playlist sits under the name, so the button row keeps Cancel and
+                // Save on one line; with three buttons it wrapped at 1.0 text and left Save alone.
+                DialogBodyTextButton(
                     onClick = { confirmingDelete = true },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.library.playlist.delete"),
+                    modifier = Modifier.testTag("vesqen.library.playlist.delete"),
                 ) {
                     Icon(Icons.Filled.Delete, contentDescription = null)
                     Spacer(Modifier.width(VesqenSpacing.xxs))
                     Text(stringResource(R.string.delete_playlist))
                 }
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cancel)) }
             }
         },
+        confirmButton = {
+            TextButton(
+                onClick = { onRename(name) },
+                enabled = name.isNotBlank() && !taken,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.library.playlist.save"),
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.library.playlist.cancel")) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+        modifier = Modifier.testTag("vesqen.library.playlist.edit-dialog"),
     )
 }
 
@@ -1786,8 +1872,12 @@ private fun LibraryMutationFailureNotice() {
     }
 }
 
-/** In a Column, the height left to this child is what the children above it did not take. */
-private fun Modifier.atMostShareOfRemainingHeight(share: Float): Modifier = layout { measurable, constraints ->
+/**
+ * Caps a Column child at [share] of the height the Column offers it. A Column offers each unweighted
+ * child what the unweighted children measured before it left, and measures weighted children last,
+ * so a child under a weighted list is offered nearly the whole height (the device report's actions).
+ */
+internal fun Modifier.atMostShareOfRemainingHeight(share: Float): Modifier = layout { measurable, constraints ->
     val maxHeight = if (constraints.hasBoundedHeight) {
         (constraints.maxHeight * share).toInt().coerceAtLeast(constraints.minHeight)
     } else {
