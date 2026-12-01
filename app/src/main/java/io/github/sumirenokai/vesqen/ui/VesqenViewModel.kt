@@ -4,6 +4,7 @@ import android.app.Application
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -446,6 +447,13 @@ class VesqenViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Grows each time a music folder is added. The app shell asks for the notification permission
+     * after one (#416 P-4); a count survives an activity recreated while the folder was being added.
+     */
+    var libraryFoldersAdded by mutableIntStateOf(0)
+        private set
+
     fun addLibraryFolder(treeUri: Uri) {
         viewModelScope.launch {
             val result = try {
@@ -456,6 +464,7 @@ class VesqenViewModel(application: Application) : AndroidViewModel(application) 
                 Result.failure(failure)
             }
             if (result.isSuccess) {
+                libraryFoldersAdded++
                 refreshLibrary()
             } else {
                 updateLibrary { it.copy(loadingFailed = true) }

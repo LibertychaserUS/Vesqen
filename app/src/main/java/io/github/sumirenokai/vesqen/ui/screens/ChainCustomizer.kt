@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,6 +110,7 @@ import io.github.sumirenokai.vesqen.ui.chain.chainMetricMatches
 import io.github.sumirenokai.vesqen.ui.chain.telemetryMetricLabel
 import io.github.sumirenokai.vesqen.ui.chain.telemetrySectionLabel
 import io.github.sumirenokai.vesqen.ui.components.underSheetHandle
+import io.github.sumirenokai.vesqen.ui.components.ConfirmDestructiveDialog
 import io.github.sumirenokai.vesqen.ui.components.SearchPill
 import io.github.sumirenokai.vesqen.ui.components.SheetWithoutNavigationBand
 import io.github.sumirenokai.vesqen.ui.components.TextTab
@@ -163,26 +163,18 @@ internal fun ChainCustomizerSheet(
         )
     }
     if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text(stringResource(R.string.chain_reset_title)) },
-            text = { Text(stringResource(R.string.chain_reset_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmReset = false
-                        onReset()
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.chain.reset-confirm"),
-                ) {
-                    Text(stringResource(R.string.reset))
-                }
+        // #416 L-6: resetting discards the user's layout, so it asks like the other destructive
+        // confirmations, with Reset in the error colour.
+        ConfirmDestructiveDialog(
+            title = stringResource(R.string.chain_reset_title),
+            body = stringResource(R.string.chain_reset_body),
+            confirmLabel = stringResource(R.string.reset),
+            onConfirm = {
+                confirmReset = false
+                onReset()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmReset = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+            onDismiss = { confirmReset = false },
+            tag = "vesqen.chain.reset-confirm",
         )
     }
 }
