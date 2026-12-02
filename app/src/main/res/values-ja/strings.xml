@@ -71,8 +71,8 @@
     <string name="settings_system_output">システム出力</string>
     <string name="settings_system_output_body">Android の通常の再生経路を使います。システム側でミキシングやリサンプリングが行われることがあり、端末の音量も通常どおり調節できます。</string>
     <string name="settings_strict_usb_output">厳格 USB 出力</string>
-    <string name="settings_strict_usb_output_body">対応する USB DAC にのみ音声を出力します。再生開始時や再生位置・音声形式の変更時には、最初の 20 ミリ秒だけフェードインがかかります。それ以外は音声データを変更しません。Android 14 以降が必要です。出力条件を満たさない場合は再生を停止します。</string>
-    <string name="settings_strict_usb_output_body_direct">Android のミキシング、リサンプリング、ソフトウェア音量調整を経由せず、音声をそのまま USB DAC に出力します。端末が Android 公式の bit-perfect 経路を提供する場合はその経路を使用し、提供しない場合は Vesqen が DAC に直接出力します。DAC が曲のサンプルレートに対応していない場合、その曲は再生されません。公式経路で出力する場合、再生開始時や再生位置・音声形式の変更時には、最初の 20 ミリ秒だけフェードインがかかります。出力条件を満たさない場合は再生を停止し、理由を表示します。</string>
+    <string name="settings_strict_usb_output_body">対応する USB DAC に Android の公式経路で出力します。再生を続けられる曲は、再生画面と再生経路に理由を表示します。</string>
+    <string name="settings_strict_usb_output_body_direct">対応端末では Android の公式経路を使い、それ以外は PCM を DAC に直接出力します。変換が必要な曲には説明が表示されます。DAC が形式に対応していない曲では一時停止します。</string>
     <string name="settings_strict_usb_waiting">再生を始めるときに、このスマートフォンと USB DAC が厳格出力に対応しているかを Vesqen が確認します。</string>
     <string name="settings_strict_usb_platform_unavailable">このスマートフォンの Android %1$s（API %2$d）には、公式の bit-perfect 出力機能がありません。タップすると詳しい理由を表示します。</string>
     <string name="strict_usb_unavailable_title">厳格 USB は使用できません</string>
@@ -368,12 +368,12 @@
     <string name="chain_verified_title">外部で検証済みの出力</string>
     <string name="chain_verified_body">記録 %1$s は、このアプリのビルド、スマートフォンと ROM、DAC、ソース形式、出力形式がすべて一致する構成での検証結果です。検証方法：%2$s。</string>
     <string name="chain_strict_failed_title">再生を停止しました</string>
-    <string name="chain_strict_failed_body">%1$s厳格出力からシステム出力へ自動で切り替わることはありません。再生を続けるには、プレーヤーまたは設定で「システム出力」を選んでください。</string>
+    <string name="chain_strict_failed_body">%1$s システム出力に切り替えるか、対応する DAC を使用してください。</string>
     <string name="player_output_mode">出力モード</string>
-    <string name="player_output_mode_body">オフにすると Android のシステム出力を使います。オンにすると USB の bit-perfect 出力を必須とし、条件を満たさない場合は再生を停止します。オンにしただけでは、bit-perfect 出力の動作や外部検証が確認されたことにはなりません。</string>
+    <string name="player_output_mode_body">システム出力または厳密な USB 出力を選びます。曲の実際の出力状態は再生画面と再生経路に表示されます。</string>
     <string name="player_output_done">完了</string>
-    <string name="player_strict_failure_body">%1$s\n\n厳格 USB 出力は自動でシステム出力に切り替わりません。対応する DAC を試すか、「システム出力」に切り替えてもう一度再生してください。</string>
-    <string name="player_strict_failure_dsd_body">%1$s\n\n厳格 USB 出力は自動でシステム出力に切り替わりません。「システム出力」に切り替えてもう一度再生してください。</string>
+    <string name="player_strict_failure_body">%1$s\n\n対応する DAC を使うか、システム出力に切り替えてください。</string>
+    <string name="player_strict_failure_dsd_body">%1$s\n\nシステム出力に切り替えると、変換した曲を再生できます。</string>
     <string name="player_use_system_output">システム出力を使う</string>
     <string name="player_keep_strict_output">厳格モードのままにする</string>
     <string name="chain_core_source">01 · ソースファイル</string>
@@ -1077,7 +1077,7 @@
     <string name="premium_activation_not_genuine">このアクティベーションコードは、このバージョンの Vesqen では無効です。</string>
     <string name="premium_activation_revoked">このアクティベーションコードは失効しています。Vesqen のウェブサイトで購入した場合は、新しいコードを受け取るため、vesqen@sumirenokai.com までメールでご連絡ください。</string>
     <string name="premium_open">Pro 機能を見る</string>
-    <string name="player_trial_ended_body">%1$s\n\n厳格 USB 出力からシステム出力へ自動で切り替わることはありません。Pro 機能を買い切りで購入するか、「システム出力」に切り替えてもう一度再生してください。</string>
+    <string name="player_trial_ended_body">%1$s\n\nPro 機能を確認するか、システム出力に切り替えてください。</string>
     <plurals name="unmatched_records_prompt">
         <item quantity="other">%1$d 曲のお気に入り、再生履歴、またはプレイリスト内の位置を対応付けられませんでした</item>
     </plurals>
@@ -1159,4 +1159,11 @@
     <string name="folder_next">次のフォルダ</string>
     <string name="usb_event_interrupted">USB 出力が約 %1$.1f 秒間中断しました。</string>
     <string name="usb_event_duck_ignored">音量を下げる要求を無視しました。</string>
+    <string name="usb_track_not_strict">この曲はビットパーフェクトではありません</string>
+    <string name="usb_quality_lossy">非可逆音源です。デコード済みの PCM はそのまま出力します。</string>
+    <string name="usb_quality_dsd">DSD を変換して出力しています。ビットパーフェクトではありません。</string>
+    <string name="usb_quality_trial">試用期間が終了したため、システム出力で再生しています。</string>
+    <string name="usb_pause_for_quality">厳密な出力ができないときは一時停止</string>
+    <string name="usb_pause_for_quality_body">曲の変換が必要なとき、または厳密な出力の試用期間が終了したときに一時停止します。</string>
+    <string name="usb_skip_incompatible">この曲をスキップ</string>
 </resources>

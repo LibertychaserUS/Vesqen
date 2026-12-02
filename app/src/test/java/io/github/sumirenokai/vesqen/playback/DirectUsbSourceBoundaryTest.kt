@@ -114,24 +114,21 @@ class DirectUsbSourceBoundaryTest {
     private val step24 = 1f / 8_388_608f
 
     @Test
-    fun `a next track that needs trimming reaches the failure callback and writes nothing`() {
-        // #294: the strict sink refused trimming before asking the provider, so no reason reached the state.
+    fun `a next track trims whole frames across buffers without changing retained samples`() {
         val failures = mutableListOf<DirectUsbFailure>()
         val handle = RecordingHandle()
         val provider = DirectUsbAudioOutputProvider(plan, openOutput = { handle }, source = { flac(16) }, onFailure = { failures += it })
         val sink = StrictPcmAudioSink(provider)
         sink.configure(AudioSink.AudioSinkConfig.Builder(decoded).build())
         assertTrue(sink.handleBuffer(floats(0f, 0f), 0, 1))
-        val written = handle.received.size()
+        val trimmed = decoded.buildUpon().setEncoderDelay(1).setEncoderPadding(1).build()
+        sink.configure(AudioSink.AudioSinkConfig.Builder(trimmed).build())
+        assertTrue(sink.handleBuffer(floats(0.5f, 0.5f, 0.25f, -0.25f), 21, 1))
+        assertTrue(sink.handleBuffer(floats(0.125f, 0.125f), 63, 1))
+        sink.playToEndOfStream()
 
-        listOf(decoded.buildUpon().setEncoderPadding(1).build(), decoded.buildUpon().setEncoderDelay(1).build()).forEach { trimmed ->
-            assertThrows(AudioSink.ConfigurationException::class.java) {
-                sink.configure(AudioSink.AudioSinkConfig.Builder(trimmed).build())
-            }
-        }
-
-        assertEquals(List(2) { DirectUsbFailure.Reason.SOURCE_FORMAT_UNSUPPORTED }, failures.map { it.reason })
-        assertEquals("Nothing of the refused track is written", written, handle.received.size())
+        assertEquals(emptyList<DirectUsbFailure>(), failures)
+        assertArrayEquals(bytes(0, 0, 0, 0, 0, 0, 0, 0, 0x20, 0, 0, 0xe0), handle.received.toByteArray())
     }
 
     @Test

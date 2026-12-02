@@ -196,6 +196,12 @@ data class MixerCleanupStatus(
     }
 }
 
+enum class StrictUsbQuality(val pauseCode: String, val eventCode: String) {
+    LOSSY_SOURCE("strict_usb.pause_lossy_source", "usb.lossy_source"),
+    DSD_CONVERTED("strict_usb.pause_dsd_conversion", "usb.dsd_conversion"),
+    TRIAL_SYSTEM("strict_usb.trial_ended", "usb.trial_system_output"),
+}
+
 data class UsbOutputStatus(
     val mode: UsbOutputMode = UsbOutputMode.SYSTEM,
     val phase: UsbOutputPhase = UsbOutputPhase.SYSTEM,
@@ -214,6 +220,7 @@ data class UsbOutputStatus(
     val directDetails: DirectUsbDetails? = null,
     /** This build plays strict mode through Vesqen's own USB output where Android offers no official path. */
     val directUsbAvailable: Boolean = false,
+    val playbackQuality: StrictUsbQuality? = null,
 ) {
     init {
         require(observedAtEpochMs >= 0) { "Output state timestamp cannot be negative" }
@@ -234,14 +241,14 @@ data class UsbOutputStatus(
         get() = officialMixerApiSupport?.takeUnless { it.mixerApiAvailable || directUsbAvailable }
 
     internal val isOfficialMixerActive: Boolean
-        get() = phase == UsbOutputPhase.ACTIVE && decisionCode == OFFICIAL_USB_ACTIVE
+        get() = playbackQuality == null && phase == UsbOutputPhase.ACTIVE && decisionCode == OFFICIAL_USB_ACTIVE
 
     /** The selected system route must wait for an earlier output to be returned safely. */
     val systemOutputBlocked: Boolean
         get() = mode == UsbOutputMode.SYSTEM && (phase == UsbOutputPhase.APPLYING || phase == UsbOutputPhase.FAILED)
 
     val declaration: OutputDeclaration?
-        get() = if (systemOutputBlocked) null else when (phase) {
+        get() = if (systemOutputBlocked) null else if (playbackQuality != null) OutputDeclaration.TRACK_NOT_STRICT else when (phase) {
             UsbOutputPhase.SYSTEM -> OutputDeclaration.SYSTEM_MIXED
             UsbOutputPhase.AVAILABLE -> OutputDeclaration.BIT_PERFECT_AVAILABLE
             UsbOutputPhase.APPLYING -> OutputDeclaration.BIT_PERFECT_REQUESTED
@@ -283,6 +290,9 @@ class UsbOutputStateRepository {
 
 internal const val DIRECT_USB_INTRODUCTION = "direct_usb.introduction_required"
 internal const val FIXED_VOLUME_CONFIRMATION = "direct_usb.fixed_volume_confirmation_required"
+internal const val USB_OUTPUT_PREFERENCES_NAME = "usb_output_preferences"
+internal const val PAUSE_WHEN_NOT_STRICT = "pause_when_not_strict"
+internal const val TRIAL_SYSTEM_OUTPUT = "strict_usb.trial_system_output"
 internal const val SYSTEM_AUDIO_ROUTE = "system_audio_route"
 internal const val SYSTEM_USB_VOLUME_NOT_RESTORED = "direct_usb.system_volume_not_restored"
 
@@ -315,6 +325,7 @@ internal object UsbOutputSessionContract {
     private const val ANDROID_API_LEVEL = "usb_output_android_api_level"
     private const val OFFICIAL_MIXER_API_AVAILABLE = "usb_output_official_mixer_api_available"
     private const val DIRECT_DETAILS = "usb_output_direct_details"
+    private const val PLAYBACK_QUALITY = "usb_output_playback_quality"
     private const val DIRECT_AVAILABLE = "usb_output_direct_available"
     private const val DIRECT_SOURCE_CODEC = "codec"
     private const val DIRECT_SOURCE_RATE = "source_rate"
@@ -365,6 +376,7 @@ internal object UsbOutputSessionContract {
         status.sinkFormat?.writeTo(this, SINK_RATE, SINK_CHANNELS, SINK_ENCODING)
         status.directDetails?.let { putBundle(DIRECT_DETAILS, it.toBundle()) }
         putBoolean(DIRECT_AVAILABLE, status.directUsbAvailable)
+        status.playbackQuality?.let { putString(PLAYBACK_QUALITY, it.name) }
     }
 
     private fun DirectUsbDetails.toBundle() = Bundle().apply {
@@ -434,6 +446,7 @@ internal object UsbOutputSessionContract {
                 ),
                 directDetails = bundle.readDirectDetails(),
                 directUsbAvailable = bundle.getBoolean(DIRECT_AVAILABLE),
+                playbackQuality = StrictUsbQuality.entries.firstOrNull { it.name == bundle.getString(PLAYBACK_QUALITY) },
             )
         }.getOrNull()
     }

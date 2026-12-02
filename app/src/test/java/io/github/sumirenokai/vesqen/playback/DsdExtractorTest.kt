@@ -20,8 +20,6 @@ import io.github.sumirenokai.vesqen.library.DsdUnsupported
 import io.github.sumirenokai.vesqen.library.parseDsdHeader
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,7 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** #249: DSF and uncompressed DFF are read and converted to float PCM. */
+/** #249: DSF and uncompressed DFF are read and converted to packed 24-bit PCM. */
 @RunWith(RobolectricTestRunner::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 class DsdExtractorTest {
@@ -44,10 +42,10 @@ class DsdExtractorTest {
     }
 
     @Test
-    fun `a DSF becomes float PCM at 88_2 kHz with its duration and channels`() {
+    fun `a DSF becomes 24-bit PCM at 88_2 kHz with its duration and channels`() {
         val result = extract(dsf())
         assertEquals(MimeTypes.AUDIO_RAW, result.format.sampleMimeType)
-        assertEquals(C.ENCODING_PCM_FLOAT, result.format.pcmEncoding)
+        assertEquals(C.ENCODING_PCM_24BIT, result.format.pcmEncoding)
         assertEquals(88_200, result.format.sampleRate)
         assertEquals(2, result.format.channelCount)
         assertEquals(DSF_MIME_TYPE, result.format.containerMimeType)
@@ -93,7 +91,7 @@ class DsdExtractorTest {
         for (sample in result.samples) {
             assertEquals(frames * 1_000_000 / 88_200, sample.timeUs)
             assertEquals(C.BUFFER_FLAG_KEY_FRAME, sample.flags)
-            frames += sample.size / 8
+            frames += sample.size / 6
         }
     }
 
@@ -118,7 +116,7 @@ class DsdExtractorTest {
         extractor.drain(file, point.position)
         assertEquals(point.timeUs, output.track.samples.first().timeUs)
         val framesAfter = (SAMPLES - (point.position - DSF_DATA_START) / 2 * 8) / 32
-        assertEquals(framesAfter * 2, output.track.pcm.size().toLong() / 4)
+        assertEquals(framesAfter * 2, output.track.pcm.size().toLong() / 3)
     }
 
     @Test
@@ -152,8 +150,7 @@ class DsdExtractorTest {
             extractor.init(output)
             extractor.drainFailingOnceAt(file, failAt = 70_001)
             val pcm = output.track.pcm.toByteArray()
-            val floats = FloatArray(pcm.size / 4)
-            ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(floats)
+            val floats = readPcm24(pcm)
             assertArrayEquals(clean, floats, 0f)
         }
     }
@@ -191,7 +188,7 @@ class DsdExtractorTest {
         val multiple = extract(dsd128, conversion = DsdConversion(DsdOutputRateMode.MULTIPLE, gainDb = 6f))
         assertEquals(88_200, uniform.format.sampleRate)
         assertEquals(176_400, multiple.format.sampleRate)
-        assertEquals(1.9953f, multiple.pcm.middleFrame(2)[0], 1e-3f)
+        assertEquals(8_388_607f / 8_388_608f, multiple.pcm.middleFrame(2)[0], 0f)
     }
 
     @Test
@@ -303,8 +300,7 @@ class DsdExtractorTest {
             extractor.init(output)
             extractor.drainFailingOnceAt(file, failAt = 50)
             val pcm = output.track.pcm.toByteArray()
-            val floats = FloatArray(pcm.size / 4)
-            ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(floats)
+            val floats = readPcm24(pcm)
             assertArrayEquals(clean, floats, 0f)
         }
     }
@@ -316,7 +312,7 @@ class DsdExtractorTest {
             val output = FakeOutput()
             extractor.init(output)
             extractor.drain(file, 0, knownLength = false)
-            assertEquals(extract(file).pcm.size * 4, output.track.pcm.size())
+            assertEquals(extract(file).pcm.size * 3, output.track.pcm.size())
         }
     }
 
@@ -336,8 +332,7 @@ class DsdExtractorTest {
             extractor.seek(point.position, 20_000)
             extractor.drain(file, point.position)
             val pcm = output.track.pcm.toByteArray()
-            val after = FloatArray(pcm.size / 4)
-            ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(after)
+            val after = readPcm24(pcm)
             // Frames from 1 ms after the seek point on, compared with the same frames of the whole decode.
             val skip = 88 * 2
             val offset = whole.size - after.size
@@ -399,9 +394,15 @@ class DsdExtractorTest {
         extractor.init(output)
         extractor.drain(file, 0, maxRead)
         val pcm = output.track.pcm.toByteArray()
-        val floats = FloatArray(pcm.size / 4)
-        ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(floats)
+        val floats = readPcm24(pcm)
         return Result(checkNotNull(output.track.format), floats, output.track.samples.toList(), checkNotNull(output.seekMap))
+    }
+
+    private fun readPcm24(pcm: ByteArray): FloatArray = FloatArray(pcm.size / 3) { index ->
+        val offset = index * 3
+        val value = (pcm[offset].toInt() and 0xff) or
+            ((pcm[offset + 1].toInt() and 0xff) shl 8) or (pcm[offset + 2].toInt() shl 16)
+        value / 8_388_608f
     }
 
     private fun Extractor.drain(file: ByteArray, start: Long, maxRead: Int = Int.MAX_VALUE, knownLength: Boolean = true) {

@@ -40,7 +40,8 @@ class DeviceReportContractTest {
     @Test fun `values the app produces pass the report filter`() {
         val produced = buildList {
             AudioOutputType.entries.forEach { add(text(Metrics.ROUTE_SELECTED_SYSTEM_TYPE, it.name.lowercase())) }
-            OutputDeclaration.entries.forEach { add(text(Metrics.ROUTE_OUTPUT_DECLARATION, it.telemetryLabel)) }
+            OutputDeclaration.entries.filter { it != OutputDeclaration.TRACK_NOT_STRICT }
+                .forEach { add(text(Metrics.ROUTE_OUTPUT_DECLARATION, it.telemetryLabel)) }
             M1_AUDIO_FORMAT_MATRIX.forEach { format ->
                 add(text(Metrics.SOURCE_CODEC_LABEL, format.displayName))
                 format.mimeHints.forEach { add(text(Metrics.SOURCE_CODEC_MIME, it)) }

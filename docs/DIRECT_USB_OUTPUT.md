@@ -24,7 +24,7 @@ With writable hardware volume, the volume keys adjust the DAC while the screen i
 
 Now and Chain show the format sent to the DAC. The continuity card shows underruns, failed packets and lost frames. Unavailable counters remain unavailable. USB delivery counters describe delivery to the USB controller, not the time a DAC presents an analog sample.
 
-An already configured output waiting for delivery or paused is described as waiting, rather than as a new takeover. A failure names the observed stage, including permission, interface/format selection, volume, sample-rate setup, clock feedback or transfer. An unknown stage is explicitly identified as unknown. Playback stops without automatically changing to System output; retry or select System output yourself.
+An already configured output waiting for delivery or paused is described as waiting, rather than as a new takeover. A failure names the observed stage, including permission, interface/format selection, volume, sample-rate setup, clock feedback or transfer. An unknown stage is explicitly identified as unknown. A format the DAC cannot carry stops at the next track after draining the current one. The listener can use System output or skip that track. Lossy sources and converted DSD continue by default and show their status. When the trial ends, the following track uses System output by default while the saved mode remains Strict.
 
 `BIT-PERFECT ACTIVE` describes the configured path and delivery evidence. It does not prove an uninterrupted sample-perfect stream. `BIT-PERFECT VERIFIED` requires an independently captured, signed external comparison.
 

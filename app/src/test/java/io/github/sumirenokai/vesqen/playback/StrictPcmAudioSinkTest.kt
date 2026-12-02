@@ -51,13 +51,14 @@ class StrictPcmAudioSinkTest {
         }
     } as AudioOutputProvider
 
-    private fun output(onWrite: () -> Boolean) = Proxy.newProxyInstance(
+    private fun output(positionUs: () -> Long = { 0L }, onWrite: () -> Boolean) = Proxy.newProxyInstance(
         AudioOutput::class.java.classLoader,
         arrayOf(AudioOutput::class.java),
     ) { _, method, _ ->
         when (method.name) {
             "write" -> onWrite()
-            "getPositionUs", "getBufferSizeInFrames" -> 0L
+            "getPositionUs" -> positionUs()
+            "getBufferSizeInFrames" -> 0L
             "isStalled", "isOffloadedPlayback" -> false
             else -> null
         }
@@ -71,6 +72,27 @@ class StrictPcmAudioSinkTest {
         val sink = StrictPcmAudioSink(provider(onConfigure = { throw cause }, onOutput = { error("unused") }))
         val thrown = assertThrows(AudioSink.ConfigurationException::class.java) { sink.configure(config()) }
         assertSame(cause, thrown.cause)
+        assertEquals(format, thrown.format)
+    }
+
+    @Test
+    fun `a refused next configuration waits for the previous track tail`() {
+        var positionUs = 0L
+        var refuse = false
+        val previous = pcm()
+        val sink = StrictPcmAudioSink(provider(
+            onConfigure = { if (refuse) throw AudioOutputProvider.ConfigurationException("incompatible next output") else outputConfig },
+            onOutput = { output(positionUs = { positionUs }) { previous.position(previous.limit()); true } },
+        ))
+        sink.configure(config())
+        sink.handleBuffer(previous, 0, 1)
+        refuse = true
+        sink.configure(config())
+        val upcoming = pcm()
+        assertFalse(sink.handleBuffer(upcoming, 21, 1))
+        assertEquals(0, upcoming.position())
+        positionUs = 21L
+        val thrown = assertThrows(AudioSink.WriteException::class.java) { sink.handleBuffer(upcoming, 21, 1) }
         assertEquals(format, thrown.format)
     }
 

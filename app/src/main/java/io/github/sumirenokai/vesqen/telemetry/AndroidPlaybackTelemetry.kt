@@ -2140,6 +2140,13 @@ class AndroidPlaybackTelemetry internal constructor(
         }
     }
 
+    internal fun recordUsbPlaybackQuality(quality: io.github.sumirenokai.vesqen.playback.StrictUsbQuality) {
+        synchronized(stateLock) {
+            if (sessionId == null) return
+            recordEventLocked(TelemetryEventKind.USB_OUTPUT, TelemetryEventSeverity.INFO, clock.now(), quality.eventCode)
+        }
+    }
+
     internal fun recordIgnoredUsbDuck() {
         synchronized(stateLock) {
             if (sessionId == null || duckRecorded) return

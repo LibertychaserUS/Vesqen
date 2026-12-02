@@ -910,6 +910,8 @@ fun VesqenAppContent(
             onSetUsbOutputMode = setUsbOutputMode,
             onOpenPremium = if (premiumAccess != null) ::openPremium else null,
             onAnswerUsbOutputConsent = onAnswerUsbOutputConsent,
+            onSkipTrack = onPlayNextAfterProblem,
+            onResumeAfterOutputChange = onRetryPlayback,
         )
     }
 

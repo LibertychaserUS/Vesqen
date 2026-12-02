@@ -287,6 +287,7 @@ internal fun UsbOutputStatus.systemOutputHoldMessage(): String {
 @Composable
 internal fun strictUsbOutputBody(status: UsbOutputStatus): String {
     if (status.systemOutputBlocked) return status.systemOutputHoldMessage()
+    status.playbackQuality?.let { return stringResource(it.labelResource) }
     directUsbStateSpec(status)?.let { return stringResource(it.id, *it.args.toTypedArray()) }
     if (status.decisionCode == "direct_usb.interrupted") return stringResource(R.string.usb_output_interrupted)
     if (status.decisionCode == "direct_usb.recovering") return stringResource(R.string.usb_recovery_in_progress)
@@ -325,6 +326,13 @@ internal fun strictUsbOutputBody(status: UsbOutputStatus): String {
         UsbOutputPhase.FAILED -> stringResource(R.string.settings_strict_usb_failed, strictUsbFailureReason(status))
     }
 }
+
+internal val io.github.sumirenokai.vesqen.playback.StrictUsbQuality.labelResource: Int
+    get() = when (this) {
+        io.github.sumirenokai.vesqen.playback.StrictUsbQuality.LOSSY_SOURCE -> R.string.usb_quality_lossy
+        io.github.sumirenokai.vesqen.playback.StrictUsbQuality.DSD_CONVERTED -> R.string.usb_quality_dsd
+        io.github.sumirenokai.vesqen.playback.StrictUsbQuality.TRIAL_SYSTEM -> R.string.usb_quality_trial
+    }
 
 /** [decisionCode] tells "this phone offers no bit-perfect path" from "the DAC lacks this format". */
 @Composable

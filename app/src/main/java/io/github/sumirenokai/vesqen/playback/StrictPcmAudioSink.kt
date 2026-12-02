@@ -15,17 +15,20 @@ import androidx.media3.exoplayer.audio.AudioSink
 import java.nio.ByteBuffer
 import kotlin.math.abs
 
+/** A strict-policy refusal can be reported after the sink drains its predecessor. */
+internal class StrictUsbFormatRefusal(val report: () -> Unit) : Exception()
+
 /**
  * M7 D9. Vesqen's own USB output plays through it; the official path stays on Media3's
  * `DefaultAudioSink` until a phone with that channel can verify the change (#286).
  * PCM goes straight to the output with no processing, so there is nothing to undo.
- * Strict mode already requires neutral speed and skip-silence, and rejects what would need
- * trimming, so those parts of the `AudioSink` contract have nothing to do here. Volume goes to the
- * output, which decides: the official path fails closed, and the direct path ignores it (D11).
+ * Only the whole frames identified as encoder delay and padding are trimmed. Speed and
+ * skip-silence remain neutral. The output handles focus ducking (D11).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class StrictPcmAudioSink(
     private val provider: AudioOutputProvider,
+    private val beforePeriod: (AudioSink.AudioSinkConfig) -> (() -> Unit)? = { null },
     /**
      * Called first in every [configure], on the playback thread. Media3 names the playlist item it
      * configures for there (timeline and period), which the provider's format gate needs (#282).
@@ -40,6 +43,13 @@ internal class StrictPcmAudioSink(
     private var configuration: Configuration? = null
     private var pendingConfiguration: Configuration? = null
     private var output: AudioOutput? = null
+    private var periodCheck: AudioSink.AudioSinkConfig? = null
+    private var blockedPeriod = false
+    private var deferredAction: (() -> Unit)? = null
+    private var lastPeriod: Any? = null
+    private var refusedConfiguration: AudioSink.ConfigurationException? = null
+    private var trimmedInput: ByteBuffer? = null
+    private var trimmer: PcmFrameTrimmer? = null
     private var startMediaTimeUs = 0L
     private var startNeedsInit = true
     private var startNeedsSync = false
@@ -53,6 +63,11 @@ internal class StrictPcmAudioSink(
         val sampleRate = formatConfig.format.sampleRate
 
         fun durationUs(frames: Long) = Util.sampleCountToDurationUs(frames, sampleRate)
+
+        fun newTrimmer(): PcmFrameTrimmer? = formatConfig.format.let {
+            if (it.encoderDelay > 0 || it.encoderPadding > 0) PcmFrameTrimmer(it.encoderDelay, it.encoderPadding, frameSize)
+            else null
+        }
     }
 
     override fun setListener(listener: AudioSink.Listener) {
@@ -70,40 +85,80 @@ internal class StrictPcmAudioSink(
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         onConfigure(audioSinkConfig)
+        val period = audioSinkConfig.mediaPeriodId
+        periodCheck = audioSinkConfig.takeIf { period != null && period != lastPeriod }
         val format = audioSinkConfig.format
         val formatConfig = AudioOutputProvider.FormatConfig.Builder(format)
             .setAudioAttributes(audioAttributes)
             .setAudioSessionId(audioSessionId)
             .setEnableHighResolutionPcmOutput(true)
             .build()
-        // The provider goes first, so its own refusal of a track that needs trimming reaches the state
-        // with a reason (#294). The sink still refuses it whatever the provider says.
+        refusedConfiguration = null
         val outputConfig = try {
             provider.getOutputConfig(formatConfig)
         } catch (exception: AudioOutputProvider.ConfigurationException) {
-            throw AudioSink.ConfigurationException(exception, format)
-        }
-        if (format.encoderDelay > 0 || format.encoderPadding > 0) {
-            throw AudioSink.ConfigurationException("Strict output does not trim samples", format)
+            val refused = AudioSink.ConfigurationException(exception, format)
+            if (output != null || exception.cause is StrictUsbFormatRefusal) {
+                // Media3 may configure the next period while the previous one's USB buffers are
+                // still queued. The first write to the new period waits for those buffers.
+                pendingConfiguration = null
+                refusedConfiguration = refused
+                return
+            }
+            throw refused
         }
         val next = Configuration(formatConfig, outputConfig)
-        if (output == null) configuration = next else pendingConfiguration = next
+        if (output == null) {
+            configuration = next
+            trimmer = next.newTrimmer()
+        } else {
+            pendingConfiguration = next
+        }
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         check(inputBuffer == null || inputBuffer === buffer)
+        if (blockedPeriod) return false
+        periodCheck?.let { next ->
+            if (deferredAction == null) deferredAction = beforePeriod(next)
+            val action = deferredAction
+            if (action != null) {
+                if (drainPreviousOutput()) return false
+                deferredAction = null
+                periodCheck = null
+                blockedPeriod = true
+                action()
+                return false
+            }
+            lastPeriod = next.mediaPeriodId
+            periodCheck = null
+        }
+        refusedConfiguration?.let { refused ->
+            if (drainPreviousOutput()) return false
+            refusedConfiguration = null
+            val policy = refused.cause?.cause as? StrictUsbFormatRefusal
+            if (policy != null) {
+                // The coordinator owns pause and diagnostics. Never turn this decision into a
+                // Media3 error that the unrelated decoder-recovery path would see.
+                blockedPeriod = true
+                policy.report()
+                return false
+            }
+            throw AudioSink.WriteException(ERROR_FORMAT_REFUSED, refused.format, false).apply { initCause(refused) }
+        }
         pendingConfiguration?.let { pending ->
             val current = output
             if (current != null && !current.canReuseAudioOutput(
                     checkNotNull(configuration).outputConfig, pending.formatConfig, pending.outputConfig,
                 )
             ) {
-                current.stop()
-                if (hasPendingData()) return false
+                if (drainPreviousOutput()) return false
                 flush()
+                trimmer = pending.newTrimmer()
             } else {
                 configuration = pending
                 pendingConfiguration = null
+                trimmer = pending.newTrimmer()
             }
         }
         val active = checkNotNull(configuration) { "handleBuffer before configure" }
@@ -122,17 +177,31 @@ internal class StrictPcmAudioSink(
                 listener?.onPositionDiscontinuity()
             }
             submittedBytes += buffer.remaining()
+            val pcm = trimmer?.trim(buffer) ?: buffer
             inputBuffer = buffer
+            trimmedInput = pcm
         }
-        val before = buffer.remaining()
+        val pcm = checkNotNull(trimmedInput)
+        val before = pcm.remaining()
         val fullyHandled = try {
-            currentOutput.write(buffer, encodedAccessUnitCount, presentationTimeUs)
+            currentOutput.write(pcm, encodedAccessUnitCount, presentationTimeUs)
         } catch (exception: AudioOutput.WriteException) {
             throw AudioSink.WriteException(exception.errorCode, active.formatConfig.format, exception.isRecoverable)
         }
-        writtenBytes += before - buffer.remaining()
-        if (fullyHandled) inputBuffer = null
+        writtenBytes += before - pcm.remaining()
+        if (fullyHandled) {
+            inputBuffer = null
+            trimmedInput = null
+        }
         return fullyHandled
+    }
+
+    private fun drainPreviousOutput(): Boolean {
+        if (!handledEndOfStream) {
+            output?.stop()
+            handledEndOfStream = true
+        }
+        return hasPendingData()
     }
 
     private fun openOutput(active: Configuration): AudioOutput {
@@ -193,9 +262,16 @@ internal class StrictPcmAudioSink(
     override fun flush() {
         output?.release()
         output = null
-        pendingConfiguration?.let { configuration = it }
+        pendingConfiguration?.let {
+            configuration = it
+            trimmer = it.newTrimmer()
+        }
         pendingConfiguration = null
+        deferredAction = null
+        blockedPeriod = false
+        trimmer?.flush()
         inputBuffer = null
+        trimmedInput = null
         writtenBytes = 0
         submittedBytes = 0
         startNeedsInit = true
@@ -205,6 +281,9 @@ internal class StrictPcmAudioSink(
 
     override fun reset() {
         flush()
+        lastPeriod = null
+        periodCheck = null
+        refusedConfiguration = null
         playing = false
     }
 
@@ -244,6 +323,7 @@ internal class StrictPcmAudioSink(
     }
 
     private companion object {
+        const val ERROR_FORMAT_REFUSED = 101
         const val MAX_TIMESTAMP_DRIFT_US = 200_000L
     }
 }

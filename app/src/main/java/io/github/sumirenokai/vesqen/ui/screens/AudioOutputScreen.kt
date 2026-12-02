@@ -90,8 +90,7 @@ internal val LocalDsdConversionSettings = staticCompositionLocalOf<DsdConversion
 /**
  * Every output setting on one page (#249, owner 2026-11-26), opened from the Settings row and from
  * Now's output-mode dialog. The output modes, the strict status and the direct USB rows moved here
- * from Settings unchanged. The DSD settings apply only under System output, since strict output does
- * not play DSD, so they stay adjustable whichever mode is chosen.
+ * from Settings. The selected DSD conversion settings apply to both playback modes.
  */
 @Composable
 fun AudioOutputScreen(
@@ -103,6 +102,13 @@ fun AudioOutputScreen(
     onExplainStrictUsbUnavailable: () -> Unit = {},
     onOpenPremium: (() -> Unit)? = null,
 ) {
+    val preferences = LocalContext.current.getSharedPreferences(
+        io.github.sumirenokai.vesqen.playback.USB_OUTPUT_PREFERENCES_NAME, android.content.Context.MODE_PRIVATE,
+    )
+    val key = io.github.sumirenokai.vesqen.playback.PAUSE_WHEN_NOT_STRICT
+    var pauseWhenNotStrict by androidx.compose.runtime.remember(preferences) {
+        androidx.compose.runtime.mutableStateOf(preferences.getBoolean(key, false))
+    }
     val unsupportedPlatform = outputStatus.strictUnavailablePlatform
     val strictSelected = outputStatus.mode == UsbOutputMode.STRICT_BIT_PERFECT
     val motionMillis = rememberVesqenMotionPolicy().stateChangeMillis
@@ -164,6 +170,17 @@ fun AudioOutputScreen(
                             modifier = Modifier.testTag("vesqen.settings.output.strict-usb"),
                         )
                     }
+                    PaperDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.usb_pause_for_quality),
+                        description = stringResource(R.string.usb_pause_for_quality_body),
+                        checked = pauseWhenNotStrict,
+                        onCheckedChange = { enabled ->
+                            preferences.edit().putBoolean(key, enabled).apply()
+                            pauseWhenNotStrict = enabled
+                        },
+                        modifier = Modifier.testTag("vesqen.audio-output.pause-for-quality"),
+                    )
                     if (outputStatus.directUsbAvailable) {
                         PaperDivider()
                         DirectUsbInformationRow()

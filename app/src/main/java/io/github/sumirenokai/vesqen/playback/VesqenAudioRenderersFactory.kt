@@ -32,6 +32,7 @@ internal class VesqenAudioRenderersFactory(
     private val onDecoderOutputFormat: (Format, DecoderOutputFormat) -> Unit = { _, _ -> },
     /** M7-4: while it streams, the player plays through the strict sink into Vesqen's own USB output. */
     private val directRoute: DirectUsbRoute? = null,
+    private val beforeDirectPeriod: (AudioSink.AudioSinkConfig) -> (() -> Unit)? = { null },
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
@@ -46,7 +47,7 @@ internal class VesqenAudioRenderersFactory(
             .setAudioOutputProvider(audioOutputProvider)
             .build()
         val route = directRoute ?: return normal
-        return SelectingAudioSink(normal, StrictPcmAudioSink(route.provider, route::onSinkConfigured)) { route.streaming }
+        return SelectingAudioSink(normal, StrictPcmAudioSink(route.provider, beforePeriod = beforeDirectPeriod, onConfigure = route::onSinkConfigured)) { route.streaming }
     }
 
     override fun buildAudioRenderers(

@@ -801,6 +801,7 @@ class UsbOutputCoordinatorTest {
     fun `an ended trial fails closed before the mixer is queried`() {
         connectDacWithMixer()
         strictAllowed = false
+        preferences.edit().putBoolean(PAUSE_WHEN_NOT_STRICT, true).commit()
         start()
         loadTrack()
 
@@ -1695,6 +1696,7 @@ class UsbOutputCoordinatorTest {
 
     @Test
     fun `an expired trial blocks an explicit resume on a retained session`() {
+        preferences.edit().putBoolean(PAUSE_WHEN_NOT_STRICT, true).commit()
         reachDirectActive()
         player.pause()
         idle()
@@ -2840,8 +2842,7 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
-    fun `a lossy track on the own path is named before the DAC is taken over`() {
-        // 4d: an MP3 has no bit depth, so this used to read as a format Vesqen could not determine.
+    fun `a lossy track without catalog depth is preflighted on the own path`() {
         connect(dac)
         start(direct = direct)
         player.setMediaItem(mediaItem(bitDepth = 0, mimeType = "audio/mpeg", codec = "MP3"))
@@ -2850,9 +2851,9 @@ class UsbOutputCoordinatorTest {
 
         requestStrict()
 
-        assertFailed(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, "direct_usb.source_not_lossless")
-        assertFalse(direct.calls.contains("inspect"))
-        assertEquals("MP3", status().directDetails?.sourceCodec)
+        assertStatus(UsbOutputPhase.AVAILABLE, "direct_usb.available")
+        assertTrue(direct.calls.contains("inspect"))
+        assertEquals(StrictUsbQuality.LOSSY_SOURCE, status().playbackQuality)
     }
 
     @Test
@@ -3108,7 +3109,7 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
-    fun `an ended trial stops the next track on the own output, not the current one`() {
+    fun `an ended trial lets the current song finish then switches the next to system output`() {
         // #291: the retained session skipped the only entitlement check (#119).
         reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "second")))
         strictAllowed = false
@@ -3118,7 +3119,9 @@ class UsbOutputCoordinatorTest {
         player.seekToNextMediaItem()
         idle()
 
-        assertFailedAfterActive(UsbOutputFailure.TRIAL_ENDED, "strict_usb.trial_ended", UsbOutputFailureOrigin.TRACK_TRANSITION)
+        assertEquals(UsbOutputMode.STRICT_BIT_PERFECT, status().mode)
+        assertEquals("strict_usb.trial_system_output", status().decisionCode)
+        assertTrue(player.playWhenReady)
         assertEquals(listOf("release"), direct.calls)
     }
 

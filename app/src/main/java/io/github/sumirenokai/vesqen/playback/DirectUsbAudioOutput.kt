@@ -343,13 +343,14 @@ internal class DirectUsbAudioOutputProvider(
     private val listenerFactory: ((DirectUsbAudioOutput.PlaybackListener?) -> DirectUsbAudioOutput.PlaybackListener)? = null,
     private val planForSource: ((SourcePcmFormat) -> StreamingPlan?)? = null,
     private val openPlannedOutput: ((StreamingPlan) -> UsbOutputHandle?)? = null,
+    private val onFormatRefused: ((DirectUsbFailure) -> StrictUsbFormatRefusal)? = null,
 ) : AudioOutputProvider {
     /** The renderer's next accepted format; the session confirms the hardware format separately. */
     private data class AcceptedFormat(val plan: StreamingPlan, val sourceBits: Int)
     private var acceptedFormat: AcceptedFormat? = null
 
     private fun selectPlan(format: androidx.media3.common.Format): StreamingPlan {
-        val bits = source()?.bitDepth ?: return plan
+        val bits = DirectUsbFormatGate.precision(source(), format) ?: return plan
         return planForSource?.invoke(SourcePcmFormat(format.sampleRate, bits, format.channelCount)) ?: plan
     }
 
@@ -388,8 +389,11 @@ internal class DirectUsbAudioOutputProvider(
         val wire = selectPlan(format)
         when (val decision = decide(formatConfig, wire)) {
             is DirectUsbFormatGate.Decision.Rejected -> {
-                onFailure(decision.failure)
-                throw AudioOutputProvider.ConfigurationException("${decision.failure.reason}: ${decision.failure.detail}")
+                val failure = decision.failure
+                val exception = AudioOutputProvider.ConfigurationException("${failure.reason}: ${failure.detail}")
+                val refusal = onFormatRefused?.invoke(failure)
+                if (refusal == null) onFailure(failure) else exception.initCause(refusal)
+                throw exception
             }
             is DirectUsbFormatGate.Decision.Accepted -> acceptedFormat = AcceptedFormat(wire, decision.sourceBits)
         }

@@ -457,6 +457,7 @@ class PlaybackController(
      */
     fun playNextAfterProblem() {
         controller?.let { activeController ->
+            if (!activeController.hasNextMediaItem() || activeController.mediaItemCount <= 1) return
             currentProblem = null
             skipToNext()
             if (activeController.playbackState == Player.STATE_IDLE) activeController.prepare()
