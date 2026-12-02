@@ -288,9 +288,10 @@ internal class LibraryCatalogStore internal constructor(
     }
 
     /**
-     * #249: removes the whole-storage scan's rows where the GitHub build's scan cannot run, such as in
-     * the Play build. A file MediaStore lists ([listedDeviceFiles]) stays as the device library's row,
-     * with its ID and data; the others go. Returns whether there was such a source.
+     * Removes the whole-storage scan's rows when the user disables scanning and chooses Remove,
+     * or when this build cannot scan all storage, as in the Play build. Files still listed by
+     * MediaStore ([listedDeviceFiles]) keep their device-library rows, IDs, and data.
+     * Returns whether the storage source existed.
      */
     fun removeStorageSource(listedDeviceFiles: Collection<ListedMediaStoreFile> = emptyList()): Boolean {
         findSource(LibrarySourceId.STORAGE) ?: return false
