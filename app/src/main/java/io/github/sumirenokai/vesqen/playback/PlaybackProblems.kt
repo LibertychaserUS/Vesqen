@@ -85,7 +85,8 @@ internal fun UsbOutputStatus.failureInterruptsUser(): Boolean {
         failureOrigin == UsbOutputFailureOrigin.SERVICE_STOP ||
         failureOrigin == UsbOutputFailureOrigin.SERVICE_START ||
         failureOrigin == UsbOutputFailureOrigin.QUEUE_RESTORE) return false
-    if (decisionCode in ABNORMAL_ROUTE_STOPS || isFormatRefusal()) return true
+    if (decisionCode in ABNORMAL_ROUTE_STOPS || isFormatRefusal() ||
+        StrictUsbQuality.entries.any { it.pauseCode == decisionCode }) return true
     return userInitiatedAttempt()
 }
 

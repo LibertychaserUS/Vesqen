@@ -40,6 +40,18 @@ class StrictUsbFailurePolicyTest {
         assertTrue(revoked.failureInterruptsUser())
     }
 
+    @Test fun `quality and trial pauses after a route change interrupt the user`() {
+        fun failed(failure: UsbOutputFailure, code: String) = UsbOutputStatus(mode = UsbOutputMode.STRICT_BIT_PERFECT,
+            phase = UsbOutputPhase.FAILED, failure = failure, decisionCode = code, failureOrigin = UsbOutputFailureOrigin.ROUTE_CHANGE)
+        val lossy = failed(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, "strict_usb.pause_lossy_source")
+        val dsd = failed(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, "strict_usb.pause_dsd_conversion")
+        val trial = failed(UsbOutputFailure.TRIAL_ENDED, "strict_usb.trial_ended")
+        for (status in listOf(lossy, dsd, trial)) {
+            assertTrue(status.decisionCode, status.failureInterruptsUser())
+            assertFalse(status.decisionCode, status.copy(failureOrigin = UsbOutputFailureOrigin.QUEUE_RESTORE).failureInterruptsUser())
+        }
+    }
+
     @Test fun `only a failed undo of the mixer setting leaves out the generic advice`() {
         UsbOutputFailure.entries.forEach { failure ->
             assertEquals(failure.name, failure != UsbOutputFailure.MIXER_CLEAR_FAILED, failure.dialogAddsGenericAdvice())
