@@ -548,10 +548,12 @@ internal class AndroidDirectUsbRoute(
         control.execute {
             val result = try {
                 Result.success(probe())
-            } catch (revoked: SecurityException) {
-                Result.failure(revoked)
-            } catch (unavailable: IllegalStateException) {
-                Result.failure(unavailable)
+            } catch (failure: RuntimeException) {
+                Result.failure(failure)
+            } catch (fatal: Error) {
+                // Settle the owner's pending handle before this worker reports the fatal error.
+                main.post { onMain(Result.failure(IllegalStateException("USB device probe failed", fatal))) }
+                throw fatal
             }
             main.post { onMain(result) }
         }

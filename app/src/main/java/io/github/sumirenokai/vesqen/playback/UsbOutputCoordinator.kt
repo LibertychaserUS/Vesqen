@@ -1606,7 +1606,8 @@ internal class UsbOutputCoordinator(
     } catch (_: SecurityException) {
         failClosed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_permission_revoked", expectedGeneration = generation)
         null
-    } catch (_: IllegalStateException) {
+    } catch (_: RuntimeException) {
+        // Publishing FAILED also records a structured strict-output error in the device report.
         failClosed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed", expectedGeneration = generation)
         null
     }
