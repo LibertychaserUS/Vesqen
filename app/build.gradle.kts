@@ -25,6 +25,17 @@ require(vesqenVersionName.matches(Regex("(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9
     "versionName must use semantic versioning"
 }
 require(vesqenVersionCode > 0) { "versionCode must be positive" }
+val vesqenMajorVersion = requireNotNull(vesqenVersionName.substringBefore('.').toIntOrNull()) {
+    "versionName major version must fit in an integer"
+}
+require(vesqenMajorVersion >= 1) {
+    "versionName must have a positive major version to assign a versionCode segment"
+}
+val firstVersionCodeInSegment = (vesqenMajorVersion - 1L) * 1_000
+val lastVersionCodeInSegment = firstVersionCodeInSegment + 999
+require(vesqenVersionCode.toLong() in firstVersionCodeInSegment..lastVersionCodeInSegment) {
+    "versionCode for $vesqenVersionName must be in ${maxOf(1L, firstVersionCodeInSegment)}..$lastVersionCodeInSegment"
+}
 
 // Only the GitHub flavor has an updater that reads this.
 val debugUpdateEndpoint = providers.gradleProperty("vesqen.updateManifestBaseUrl")
