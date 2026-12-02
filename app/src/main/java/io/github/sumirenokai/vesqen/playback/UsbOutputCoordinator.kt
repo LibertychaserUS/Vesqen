@@ -1587,13 +1587,15 @@ internal class UsbOutputCoordinator(
         val quality = sourceQuality(TelemetryMediaItemExtras.read(item.mediaMetadata.extras))
         if (!expired && (quality == null || !preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false))) return null
         val generation = synchronized(lock) { configurationGeneration }
+        val sourceGeneration = directSourceGeneration
         return {
             mainHandler.post {
                 val activePlayer = player ?: return@post
                 if (!isGenerationCurrent(generation) || directRoute?.streaming != true) return@post
                 val timeline = activePlayer.currentTimeline
                 val target = timeline.getIndexOfPeriod(periodUid)
-                if (target == C.INDEX_UNSET) return@post
+                if (target == C.INDEX_UNSET ||
+                    (sourceGeneration != directSourceGeneration && target != activePlayer.currentPeriodIndex)) return@post
                 // On some transitions Media3's public item is still the drained predecessor.
                 // Select the rejected item before rebuilding or publishing the reason.
                 if (target != activePlayer.currentPeriodIndex) {

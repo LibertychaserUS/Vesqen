@@ -87,6 +87,7 @@ internal class StrictPcmAudioSink(
         onConfigure(audioSinkConfig)
         val period = audioSinkConfig.mediaPeriodId
         periodCheck = audioSinkConfig.takeIf { period != null && period != lastPeriod }
+        deferredAction = null
         val format = audioSinkConfig.format
         val formatConfig = AudioOutputProvider.FormatConfig.Builder(format)
             .setAudioAttributes(audioAttributes)
@@ -148,10 +149,10 @@ internal class StrictPcmAudioSink(
         }
         pendingConfiguration?.let { pending ->
             val current = output
-            if (current != null && !current.canReuseAudioOutput(
-                    checkNotNull(configuration).outputConfig, pending.formatConfig, pending.outputConfig,
-                )
-            ) {
+            val canReuse = current != null && !handledEndOfStream && current.canReuseAudioOutput(
+                checkNotNull(configuration).outputConfig, pending.formatConfig, pending.outputConfig,
+            )
+            if (current != null && !canReuse) {
                 if (drainPreviousOutput()) return false
                 flush()
                 trimmer = pending.newTrimmer()

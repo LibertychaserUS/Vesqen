@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -60,6 +61,7 @@ class StrictPcmAudioSinkTest {
             "getPositionUs" -> positionUs()
             "getBufferSizeInFrames" -> 0L
             "isStalled", "isOffloadedPlayback" -> false
+            "canReuseAudioOutput" -> true
             else -> null
         }
     } as AudioOutput
@@ -94,6 +96,39 @@ class StrictPcmAudioSinkTest {
         positionUs = 21L
         val thrown = assertThrows(AudioSink.WriteException::class.java) { sink.handleBuffer(upcoming, 21, 1) }
         assertEquals(format, thrown.format)
+    }
+
+    @Test
+    fun `replacing a period during drain discards its obsolete pause action`() {
+        var opened = 0
+        var appliedObsoleteAction = false
+        var positionUs = 0L
+        var input = pcm()
+        fun forPeriod(uid: String) = config {
+            setMediaPeriodId(androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(uid))
+        }
+        val sink = StrictPcmAudioSink(
+            provider(onOutput = {
+                opened++
+                output(positionUs = { positionUs }) { input.position(input.limit()); true }
+            }),
+            beforePeriod = { next ->
+                if (next.mediaPeriodId?.periodUid == "obsolete") {
+                    { appliedObsoleteAction = true }
+                } else null
+            },
+        )
+        sink.configure(forPeriod("playing"))
+        assertTrue(sink.handleBuffer(input, 0, 1))
+        sink.configure(forPeriod("obsolete"))
+        assertFalse(sink.handleBuffer(pcm(), 21, 1))
+
+        sink.configure(forPeriod("replacement"))
+        positionUs = 21
+        input = pcm()
+        assertTrue(sink.handleBuffer(input, 21, 1))
+        assertFalse(appliedObsoleteAction)
+        assertEquals(2, opened)
     }
 
     @Test
