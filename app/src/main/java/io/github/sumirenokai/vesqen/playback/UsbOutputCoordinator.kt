@@ -612,7 +612,14 @@ internal class UsbOutputCoordinator(
         val route = directRoute ?: return
         if (!interrupted) {
             interrupted = true
-            resumeAfterInterruption = resume
+            val stoppedWithDac = route.streaming && !rebuildingDirectPlayer && player?.let {
+                it.playbackState == Player.STATE_IDLE || it.playbackState == Player.STATE_ENDED || it.playerError != null
+            } == true
+            if (stoppedWithDac) {
+                cancelInterruptedPlayback()
+            } else {
+                resumeAfterInterruption = resume
+            }
         }
         if (returning || recovering) return
         if (directSelected) {
