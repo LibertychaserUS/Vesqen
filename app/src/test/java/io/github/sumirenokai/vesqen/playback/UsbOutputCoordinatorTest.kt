@@ -1824,6 +1824,18 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `closing during a system handoff leaves no pending phase`() {
+        reachDirectActive()
+        direct.deferTakeover = true
+        coordinator.requestMode(UsbOutputMode.SYSTEM)
+        checkNotNull(direct.pendingRelease)
+        coordinator.close()
+        idle()
+        assertEquals(UsbOutputMode.SYSTEM, status().mode)
+        assertStatus(UsbOutputPhase.SYSTEM, "system_audio_route")
+    }
+
+    @Test
     fun `all outstanding sessions must finish before a waiting release is acknowledged`() {
         val releases = PendingUsbReleases()
         val results = mutableListOf<DirectUsbReleaseResult>()

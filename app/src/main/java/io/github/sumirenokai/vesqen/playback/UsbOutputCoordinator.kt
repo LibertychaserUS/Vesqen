@@ -2042,6 +2042,8 @@ internal class UsbOutputCoordinator(
                 decisionCode = "strict_usb.service_stopped",
                 failureOrigin = UsbOutputFailureOrigin.SERVICE_STOP,
             )
+        } else if (stateRepository.snapshot().phase == UsbOutputPhase.APPLYING) {
+            publishSystem()
         }
         player = null
     }
