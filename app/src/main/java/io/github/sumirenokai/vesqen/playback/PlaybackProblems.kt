@@ -146,6 +146,7 @@ internal class PlaybackProblemGuard(
     private enum class Arrival { AUTO, FORWARD, BACKWARD, PICKED }
 
     private var lastEntry: String? = null
+    private var previousPlaybackState = player.playbackState
     private var arrival = Arrival.PICKED
     private var heldEntry: String? = null
     private var reportedEntry: String? = null
@@ -225,6 +226,10 @@ internal class PlaybackProblemGuard(
     override fun onTracksChanged(tracks: Tracks) = check(trusted = true)
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (previousPlaybackState == Player.STATE_IDLE && playbackState == Player.STATE_BUFFERING) {
+            interruptions.resetTrackPause()
+        }
+        previousPlaybackState = playbackState
         if (playbackState == Player.STATE_READY) check(trusted = false)
     }
 

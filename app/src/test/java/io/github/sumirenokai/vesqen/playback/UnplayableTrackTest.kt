@@ -364,6 +364,20 @@ class UnplayableTrackTest {
     }
 
     @Test
+    fun `a retry that fails again explains again`() {
+        play(listOf(File(folder.root, "missing.flac")))
+        runUntil { player!!.playerError != null }
+        val first = checkNotNull(interruptions.current.value)
+        interruptions.acknowledge(first.id)
+        val before = errors.size
+        player!!.prepare()
+        player!!.play()
+        runUntil { errors.size > before }
+        repeat(3) { settle() }
+        assertEquals("pwr=${player!!.playWhenReady}", true, interruptions.current.value != null)
+    }
+
+    @Test
     fun `a playback error is what the app explains`() {
         play(listOf(File(folder.root, "missing.flac")))
         runUntil { player!!.playerError != null }
