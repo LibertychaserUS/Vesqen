@@ -8,6 +8,7 @@ import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -21,6 +22,7 @@ import android.os.Looper
 import androidx.core.content.edit
 import androidx.media3.common.Player
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -46,7 +48,9 @@ import io.github.sumirenokai.vesqen.usb.session.CleanupStep
 import io.github.sumirenokai.vesqen.usb.session.TakeoverMarker
 import io.github.sumirenokai.vesqen.usb.session.DirectUsbFailure
 import io.github.sumirenokai.vesqen.usb.session.UsbDeviceIdentity
+import io.github.sumirenokai.vesqen.usb.engine.UsbStream
 import io.github.sumirenokai.vesqen.usb.engine.UsbStreamEngine
+import io.github.sumirenokai.vesqen.usb.session.UsbStreamFactory
 import io.github.sumirenokai.vesqen.usb.plan.UsbBusSpeed
 import java.io.File
 import java.lang.reflect.InvocationTargetException
@@ -1766,6 +1770,47 @@ class UsbOutputCoordinatorTest {
         player.setMediaItem(mediaItem(mediaId = "replacement"))
         idle()
         assertFalse("Replacement was ACTIVE before its output opened: " + status(), status().phase == UsbOutputPhase.ACTIVE)
+    }
+
+    @Test
+    fun `clearing the queue invalidates an inspection of the retained output`() {
+        reachDirectActive()
+        direct.deferInspection = true
+        requestStrict()
+        val inspection = direct.pendingInspections.single()
+        assertTrue(inspection.isCurrent())
+
+        player.clearMediaItems()
+        idle()
+
+        assertFalse(inspection.isCurrent())
+        inspection.finish(DirectUsbInspection.NoDevice)
+        assertStatus(UsbOutputPhase.APPLYING, "direct_usb.configured_not_playing")
+        assertTrue(direct.streaming)
+        assertFalse("takeOver" in direct.calls)
+    }
+
+    @Test
+    fun `replacing the item supersedes inspection of the retained output`() {
+        reachDirectActive()
+        direct.deferInspection = true
+        requestStrict()
+        val old = direct.pendingInspections.single()
+        assertTrue(old.isCurrent())
+
+        player.setMediaItem(mediaItem(sampleRateHz = 44_100, mediaId = "replacement"))
+        idle()
+
+        assertFalse(old.isCurrent())
+        val replacement = direct.pendingInspections.last()
+        assertTrue(replacement.isCurrent())
+        assertEquals(44_100, replacement.source.sampleRateHz)
+        old.finish(DirectUsbInspection.NoDevice)
+        assertFalse(status().phase == UsbOutputPhase.FAILED)
+        replacement.finish(DirectUsbInspection.Ready("DAC"))
+        idle()
+        assertFalse(status().phase == UsbOutputPhase.FAILED)
+        assertTrue(direct.streaming)
     }
 
     @Test
@@ -3548,6 +3593,94 @@ class UsbOutputCoordinatorTest {
         }
     }
 
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `the real session forwards the pending and completed wire plan to the route listener`() {
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678,
+            interfaces = listOf(1 to 0, 2 to 0, 2 to 1, 2 to 2))
+        val memory = PreferencesDirectUsbVolumeMemory(context)
+        val device = context.getSystemService(UsbManager::class.java).deviceList.values.single()
+        assertTrue(memory.confirmIntroduction())
+        assertTrue(memory.confirmFixedVolume(UsbDeviceIdentity(device.deviceId, device.vendorId, device.productId)))
+        InspectionConnectionShadow.descriptors = inspectionDescriptors(false).apply {
+            // Model fixed volume, and fixed 44.1 / 48 kHz in the two streaming alternate settings.
+            this[104] = 0 // feature unit's master mute and volume bits
+            this[141] = 0x44
+            this[142] = 0xac.toByte()
+            this[156] = 0 // first endpoint's sampling-frequency control bit
+            this[199] = 0 // second endpoint's sampling-frequency control bit
+        }
+        val control = Executors.newSingleThreadScheduledExecutor()
+        InspectionConnectionShadow.worker = control.submit<Thread> { Thread.currentThread() }.get(5, TimeUnit.SECONDS)
+        val reclaiming = CountDownLatch(1)
+        val reclaimed = CountDownLatch(1)
+        val route = AndroidDirectUsbRoute(context, PreferencesTakeoverMarkerStore(context), DirectUsbVolumeControl(),
+            memory, control, streams = UsbStreamFactory { _, plan ->
+                UsbStreamFactory.Creation.Created(object : UsbStream {
+                    override fun start() = true
+                    override fun write(epoch: Long, buffer: ByteBuffer, offset: Int, size: Int) = size
+                    override fun setRunning(epoch: Long, running: Boolean) = Unit
+                    override fun markEndOfStream(epoch: Long) = Unit
+                    override fun retireOutput() = UsbStreamEngine.FIRST_EPOCH + 1
+                    override fun readStats() = null
+                    override fun destroy(timeoutMs: Int): Boolean {
+                        if (plan.sampleRateHz == 48_000) {
+                            reclaiming.countDown()
+                            check(reclaimed.await(5, TimeUnit.SECONDS))
+                        }
+                        return true
+                    }
+                })
+            },
+            busSpeed = { UsbStreamEngine.SpeedQuery.Answered(UsbBusSpeed.FULL) },
+        )
+        fun drain() {
+            control.submit {}.get(5, TimeUnit.SECONDS)
+            idle()
+        }
+        try {
+            var inspection: DirectUsbInspection? = null
+            route.inspect(SourcePcmFormat(48_000, 16, 2), { true }) { inspection = it.getOrThrow() }
+            repeat(2) { drain() }
+            assertTrue(inspection.toString(), inspection is DirectUsbInspection.Ready)
+            var takeover: Result<Unit>? = null
+            route.takeOver { failure ->
+                takeover = if (failure == null) Result.success(Unit) else Result.failure(AssertionError(failure))
+            }
+            drain()
+            checkNotNull(takeover).getOrThrow()
+            assertEquals(48_000, route.currentWirePlan?.sampleRateHz)
+
+            val notifications = mutableListOf<Int?>()
+            route.listener = object : DirectUsbRoute.Listener {
+                override fun onFailed(failure: DirectUsbFailure, details: DirectUsbDetails?, periodUid: Any?, output: Any?) {
+                    throw AssertionError(failure)
+                }
+                override fun onWirePlanChanged() {
+                    assertSame(Looper.getMainLooper().thread, Thread.currentThread())
+                    notifications += route.currentWirePlan?.sampleRateHz
+                }
+            }
+            val format = Format.Builder().setSampleRate(44_100).setChannelCount(2)
+                .setPcmEncoding(C.ENCODING_PCM_16BIT).build()
+            val provider = route.provider
+            val output = provider.getAudioOutput(provider.getOutputConfig(AudioOutputProvider.FormatConfig.Builder(format).build()))
+            assertTrue(reclaiming.await(5, TimeUnit.SECONDS))
+            idle()
+            assertEquals(listOf<Int?>(null), notifications)
+
+            reclaimed.countDown()
+            drain()
+            assertEquals(listOf<Int?>(null, 44_100), notifications)
+            output.release()
+        } finally {
+            reclaimed.countDown()
+            route.close()
+            control.shutdown()
+            assertTrue(control.awaitTermination(5, TimeUnit.SECONDS))
+        }
+    }
+
     private fun withInspectionRoute(
         ready: Boolean = false,
         multipleConfigurations: Boolean = false,
@@ -3732,11 +3865,22 @@ class UsbOutputCoordinatorTest {
         override fun onSinkConfigured(config: AudioSink.AudioSinkConfig) = Unit
 
         var deviceListError: IllegalStateException? = null
+        var deferInspection = false
+        val pendingInspections = mutableListOf<PendingInspection>()
+
+        data class PendingInspection(
+            val source: SourcePcmFormat,
+            val isCurrent: () -> Boolean,
+            val finish: (DirectUsbInspection) -> Unit,
+        )
 
         override fun inspect(source: SourcePcmFormat, isCurrent: () -> Boolean, onDone: (Result<DirectUsbInspection>) -> Unit) {
             calls += "inspect"
-            prepared = inspection as? DirectUsbInspection.Ready
-            onDone(Result.success(inspection))
+            val finish: (DirectUsbInspection) -> Unit = { result ->
+                if (isCurrent()) prepared = result as? DirectUsbInspection.Ready
+                onDone(Result.success(result))
+            }
+            if (deferInspection) pendingInspections += PendingInspection(source, isCurrent, finish) else finish(inspection)
         }
 
         override fun hasUsbAudioDevice(onDone: (Result<Boolean>) -> Unit) {
@@ -3790,7 +3934,13 @@ class UsbOutputCoordinatorTest {
         mixer.profiles[dac.id] = Result.success(listOf(MIXER_48K_16))
     }
 
-    private fun attachUsbHardware(name: String, vendorId: Int, productId: Int, configurationIds: List<Int> = listOf(1)) {
+    private fun attachUsbHardware(
+        name: String,
+        vendorId: Int,
+        productId: Int,
+        configurationIds: List<Int> = listOf(1),
+        interfaces: List<Pair<Int, Int>> = emptyList(),
+    ) {
         val device = Shadow.newInstanceOf(UsbDevice::class.java)
         ReflectionHelpers.setField(device, "mName", name)
         ReflectionHelpers.setField(device, "mVendorId", vendorId)
@@ -3798,7 +3948,15 @@ class UsbOutputCoordinatorTest {
         ReflectionHelpers.setField(device, "mClass", UsbConstants.USB_CLASS_AUDIO)
         ReflectionHelpers.setField(device, "mVersion", "1.10")
         val configurations = configurationIds.map { id ->
-            Shadow.newInstanceOf(UsbConfiguration::class.java).also { ReflectionHelpers.setField(it, "mId", id) }
+            Shadow.newInstanceOf(UsbConfiguration::class.java).also { configuration ->
+                ReflectionHelpers.setField(configuration, "mId", id)
+                ReflectionHelpers.setField(configuration, "mInterfaces", interfaces.map { (number, alternate) ->
+                    Shadow.newInstanceOf(UsbInterface::class.java).also {
+                        ReflectionHelpers.setField(it, "mId", number)
+                        ReflectionHelpers.setField(it, "mAlternateSetting", alternate)
+                    }
+                }.toTypedArray())
+            }
         }
         ReflectionHelpers.setField(device, "mConfigurations", configurations.toTypedArray())
         shadowOf(context.getSystemService(UsbManager::class.java)).addOrUpdateUsbDevice(device, true)
@@ -4038,6 +4196,9 @@ class InspectionConnectionShadow {
     }
 
     @Implementation fun getFileDescriptor(): Int = 17
+    @Implementation fun claimInterface(intf: UsbInterface, force: Boolean) = true
+    @Implementation fun setInterface(intf: UsbInterface) = true
+    @Implementation fun releaseInterface(intf: UsbInterface) = true
 
     @Implementation fun close() {
         assertSame(worker, Thread.currentThread())

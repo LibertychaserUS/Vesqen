@@ -43,9 +43,11 @@ flowchart TD
 | 部分 | 运行位置 | 内容 |
 | --- | --- | --- |
 | 播放协调 | Kotlin，服务主线程 | 保存用户选择，处理权限结果、焦点和插拔，接收仍属当前配置的检查结果，发起接管或归还，向界面和媒体会话发布证据。 |
-| 控制面 | Kotlin，专用单线程 `usb-control` | 枚举设备、核对权限、打开连接、解析描述符、查询总线速度和活动配置，执行接口、时钟及音量控制请求，归还设备。 |
+| 控制面 | Kotlin，专用单线程 `usb-control` | 执行检查和恢复中的枚举及权限核对、打开连接、解析描述符、查询总线速度和活动配置，执行接口、时钟及音量控制请求，归还设备。 |
 | 格式转换 | Kotlin，Media3 播放线程 | 把 Media3 交来的 PCM 转为 DAC 格式并校验。 |
 | 数据面 | C++，专用 native 线程，不附加到 JVM | 环形缓冲、等时 URB 的提交和回收、反馈、逐包错误和计数。Java API 不支持等时传输，这一部分只能在 native 实现。 |
+
+用户确认专用输出说明、固定音量，或提出 USB 权限请求（含恢复旧占用）时，主线程读设备列表来核对本次操作的目标；固定音量还复查系统权限。`recoveryPending` 在没有在途恢复或归还、但有持久化标记时，也可能枚举设备来判断原连接是否还在。这些读只查 Android USB 服务的设备或权限快照，不打开设备，不做描述符读取、ioctl 或控制传输。确认值和查询发现已断开的旧标记在内存即时更新，异步落盘。接管、修改硬件及完成归还所依赖的占用标记仍在控制线程同步写入。
 
 数据面线程不附加到 JVM，因此不受 GC 暂停影响。
 
@@ -224,7 +226,7 @@ M7-4 的第一步只接入自有输出，全部放在构建开关 `vesqen.direct
 | 事件 | Media3 的表现 | 自有路径的处理 |
 | --- | --- | --- |
 | 长期失去焦点 | `playWhenReady` 变为 false | 立即释放 DAC，其他应用可以使用。 |
-| 暂时失去焦点（来电、语音助手） | `playWhenReady` 不变，`playbackSuppressionReason` 变为暂时失去焦点 | 经 `onPlaybackSuppressionReasonChanged()` 释放 DAC，`releaseCause` 记为暂时失去焦点。路由变化（包括系统重新添加 USB 路由）不满足接管条件，不会被抢回。 |
+| 暂时失去焦点（来电、语音助手） | `playWhenReady` 不变，`playbackSuppressionReason` 变为暂时失去焦点 | 经 `onPlaybackSuppressionReasonChanged()` 暂停并归还 DAC，保留焦点恢复后的播放意图。焦点受抑制时，路由变化（包括系统重新添加 USB 路由）不会触发接管。 |
 | 重新获得焦点 | `playbackSuppressionReason` 恢复为 none | 协调器按最新播放意图安排重新配置，沿用现有的 `stop()` 加 `prepare()` 重建输出，然后恢复播放。在途的音频已被取消，因此不续用旧 epoch。 |
 | 可以压低音量（duck） | Android 8 起通常由系统在混音器中处理（现有 `AppSegmentAssessment` 的注释，2026-10-04 决定）；自有输出没有 `AudioTrack`，系统无从作用 | 继续播放，样本不变，`ACTIVE` 不变。如果 duck 系数到达 `setVolume()`，记录后忽略（待实测）。 |
 

@@ -85,7 +85,7 @@ abstract class TakeoverMarkerStore {
     @Synchronized
     fun recoveryRecord(): TakeoverMarker? {
         if (hasPendingRecovery()) return read()
-        if (!held && read() != null) clear()
+        if (!held && read() != null) clearDetachedMarker()
         return null
     }
 
@@ -135,6 +135,11 @@ abstract class TakeoverMarkerStore {
     protected abstract fun read(): TakeoverMarker?
     protected abstract fun hasPendingRecovery(): Boolean
     protected abstract fun clear(): Boolean
+
+    /** A stale marker has no connection to restore. Main-thread recovery queries may discard it. */
+    protected open fun clearDetachedMarker() {
+        clear()
+    }
 
     /** Only the session that acquired the slot can finish it. A failed release keeps its record. */
     @Synchronized
