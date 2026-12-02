@@ -511,7 +511,7 @@ internal fun outputClaimTitle(playback: PlaybackSnapshot): String {
 internal fun outputClaimBody(playback: PlaybackSnapshot): String {
     val status = playback.usbOutputStatus
     if (status.systemOutputBlocked) return status.systemOutputHoldMessage()
-    status.playbackQuality?.let { return stringResource(it.labelResource) }
+    status.playbackQualityDescription()?.let { return it }
     directUsbStateSpec(status)?.let { return stringResource(it.id, *it.args.toTypedArray()) }
     val verification = playback.outputVerification
     if (status.decisionCode == "direct_usb.recovering") return stringResource(R.string.usb_recovery_in_progress)
@@ -983,6 +983,7 @@ private fun ChainRecentEventsPanel(
                             "usb.output_interrupted" -> event.interruptionDurationMs?.let {
                                 stringResource(R.string.usb_event_interrupted, it / 1000.0)
                             } ?: event.code
+                            "usb.lossy_source" -> stringResource(R.string.compression_lossy)
                             else -> io.github.sumirenokai.vesqen.playback.StrictUsbQuality.entries
                                 .firstOrNull { it.eventCode == event.code }
                                 ?.let { stringResource(it.labelResource) } ?: event.code

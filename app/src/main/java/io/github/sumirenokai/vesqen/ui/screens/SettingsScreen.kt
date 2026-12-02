@@ -287,7 +287,7 @@ internal fun UsbOutputStatus.systemOutputHoldMessage(): String {
 @Composable
 internal fun strictUsbOutputBody(status: UsbOutputStatus): String {
     if (status.systemOutputBlocked) return status.systemOutputHoldMessage()
-    status.playbackQuality?.let { return stringResource(it.labelResource) }
+    status.playbackQualityDescription()?.let { return it }
     directUsbStateSpec(status)?.let { return stringResource(it.id, *it.args.toTypedArray()) }
     if (status.decisionCode == "direct_usb.interrupted") return stringResource(R.string.usb_output_interrupted)
     if (status.decisionCode == "direct_usb.recovering") return stringResource(R.string.usb_recovery_in_progress)
@@ -325,6 +325,16 @@ internal fun strictUsbOutputBody(status: UsbOutputStatus): String {
         }
         UsbOutputPhase.FAILED -> stringResource(R.string.settings_strict_usb_failed, strictUsbFailureReason(status))
     }
+}
+
+@Composable
+internal fun UsbOutputStatus.playbackQualityDescription(): String? {
+    val quality = playbackQuality ?: return null
+    if (quality == io.github.sumirenokai.vesqen.playback.StrictUsbQuality.LOSSY_SOURCE && !usesDirectUsb) {
+        // The official path still uses Media3's DefaultAudioSink, including its brief fade-in.
+        return stringResource(R.string.compression_lossy) + " · " + stringResource(R.string.chain_segment_unchanged_lossy)
+    }
+    return stringResource(quality.labelResource)
 }
 
 internal val io.github.sumirenokai.vesqen.playback.StrictUsbQuality.labelResource: Int
