@@ -13,10 +13,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** #344: the "Skip tracks Android can't decode" switch. Off, the default, pauses on such a track and explains it. */
+/** Q21: an absent preference enables automatic skipping. A stored false is the user's choice. */
 internal class UnplayableTrackSettings(context: Context) {
     private val preferences = context.getSharedPreferences("unplayable_tracks", Context.MODE_PRIVATE)
-    private val skipState = MutableStateFlow(preferences.getBoolean(SKIP, false))
+    private val skipState = MutableStateFlow(preferences.getBoolean(SKIP, true))
 
     val skip: StateFlow<Boolean> = skipState.asStateFlow()
 
@@ -33,9 +33,10 @@ internal class UnplayableTrackSettings(context: Context) {
 /** Playback stopped on [queueEntryId] because of [kind]; the app explains it once (#344). */
 internal data class PlaybackInterruption(
     val id: Long,
-    val kind: PlaybackProblem,
+    val kind: PlaybackProblem?,
     val queueEntryId: String,
     val trackTitle: String,
+    val strictOutput: UsbOutputStatus? = null,
 )
 
 /**
@@ -45,14 +46,30 @@ internal data class PlaybackInterruption(
 internal class PlaybackInterruptions {
     private val state = MutableStateFlow<PlaybackInterruption?>(null)
     private var nextId = 1L
+    private var lastTrackPause: Pair<String, PlaybackProblem>? = null
+    private var lastUsbGeneration: Long? = null
 
     val current: StateFlow<PlaybackInterruption?> = state.asStateFlow()
 
     fun interrupted(kind: PlaybackProblem, queueEntryId: String, trackTitle: String) {
+        val pause = queueEntryId to kind
+        if (lastTrackPause == pause) return
+        lastTrackPause = pause
         state.value = PlaybackInterruption(nextId++, kind, queueEntryId, trackTitle)
     }
 
+    fun strictPaused(status: UsbOutputStatus, item: MediaItem?) {
+        if (!status.failureInterruptsUser() || status.generation == lastUsbGeneration) return
+        lastUsbGeneration = status.generation
+        state.value = PlaybackInterruption(nextId++, null, item?.queueEntryId().orEmpty(), item?.title().orEmpty(), status)
+    }
+
+    fun resetTrackPause() {
+        lastTrackPause = null
+    }
+
     fun clear() {
+        resetTrackPause()
         state.value = null
     }
 
@@ -61,6 +78,36 @@ internal class PlaybackInterruptions {
         state.update { if (it?.id == id) null else it }
     }
 }
+
+/** Q24: classify actual strict-output stops for both the notification and dialog. */
+internal fun UsbOutputStatus.failureInterruptsUser(): Boolean {
+    if (failure == null || failure == UsbOutputFailure.DEVICE_DISCONNECTED ||
+        failureOrigin == UsbOutputFailureOrigin.SERVICE_STOP ||
+        failureOrigin == UsbOutputFailureOrigin.SERVICE_START ||
+        failureOrigin == UsbOutputFailureOrigin.QUEUE_RESTORE) return false
+    if (decisionCode in ABNORMAL_ROUTE_STOPS || isFormatRefusal() ||
+        StrictUsbQuality.entries.any { it.pauseCode == decisionCode }) return true
+    return userInitiatedAttempt()
+}
+
+internal fun UsbOutputStatus.userInitiatedAttempt(): Boolean =
+    failureOrigin == UsbOutputFailureOrigin.USER_PLAYBACK ||
+        failureOrigin == UsbOutputFailureOrigin.TRACK_TRANSITION ||
+        failureOrigin == UsbOutputFailureOrigin.USER_MODE_CHANGE
+
+internal fun UsbOutputStatus.isFormatRefusal(): Boolean = decisionCode in UNSUPPORTED_OUTPUT_FORMATS
+
+private val UNSUPPORTED_OUTPUT_FORMATS = setOf(
+    "strict_usb.no_matching_mixer_attribute", "strict_usb.audio_track_format_mismatch", "strict_usb.source_format_unsupported",
+    "direct_usb.no_matching_direct_format", "direct_usb.no_matching_format",
+    "direct_usb.decoder_precision_lost", "direct_usb.source_bit_depth_unsupported",
+    "direct_usb.rate_unsupported", "direct_usb.channels_unsupported",
+)
+
+private val ABNORMAL_ROUTE_STOPS = setOf(
+    "direct_usb.usb_permission_revoked", "direct_usb.usb_transfer_failed",
+    "direct_usb.feedback_timeout", "direct_usb.feedback_out_of_range",
+)
 
 /**
  * The item has audio, but no decoder or sink can take any of it, so Media3 leaves audio unselected
@@ -99,6 +146,8 @@ internal class PlaybackProblemGuard(
 ) : Player.Listener {
     private enum class Arrival { AUTO, FORWARD, BACKWARD, PICKED }
 
+    private var lastEntry: String? = null
+    private var previousPlaybackState = player.playbackState
     private var arrival = Arrival.PICKED
     private var heldEntry: String? = null
     private var reportedEntry: String? = null
@@ -154,6 +203,10 @@ internal class PlaybackProblemGuard(
         val entry = mediaItem?.queueEntryId()
         val interruption = interruptions.current.value
         if (interruption != null && interruption.queueEntryId != entry) interruptions.clear()
+        if (lastEntry != entry) {
+            lastEntry = entry
+            interruptions.resetTrackPause()
+        }
         // A Play moves on only while the listener stays on the track the guard paused; coming back
         // to it later is a new choice (PR #345 review). An automatic transition holds before this.
         if (heldEntry != entry) heldEntry = null
@@ -174,12 +227,18 @@ internal class PlaybackProblemGuard(
     override fun onTracksChanged(tracks: Tracks) = check(trusted = true)
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (previousPlaybackState == Player.STATE_IDLE && playbackState == Player.STATE_BUFFERING) {
+            interruptions.resetTrackPause()
+        }
+        previousPlaybackState = playbackState
         if (playbackState == Player.STATE_READY) check(trusted = false)
     }
 
     // A Play while still buffering is checked when the item becomes ready.
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        if (playWhenReady && player.playbackState == Player.STATE_READY) check(trusted = false)
+        if (!playWhenReady) return
+        if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) interruptions.clear()
+        if (player.playbackState == Player.STATE_READY) check(trusted = false)
     }
 
     override fun onPlayerError(error: PlaybackException) {

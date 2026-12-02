@@ -85,6 +85,10 @@ class PlaybackService : MediaSessionService() {
     private val outputStateListener: (UsbOutputStatus) -> Unit = { status ->
         mainHandler.post {
             publishSessionExtras(status)
+            val app = application as VesqenApplication
+            if (status == app.usbOutputStateRepository.snapshot()) {
+                app.playbackInterruptions.strictPaused(status, mediaSession?.exoPlayer()?.currentMediaItem)
+            }
             // A strict failure or consent prompt stops this Play without sound, ending any media
             // button start's foreground obligation too.
             if (status.stopsRequestedPlayback()) {

@@ -364,6 +364,20 @@ class UnplayableTrackTest {
     }
 
     @Test
+    fun `a retry that fails again explains again`() {
+        play(listOf(File(folder.root, "missing.flac")))
+        runUntil { player!!.playerError != null }
+        val first = checkNotNull(interruptions.current.value)
+        interruptions.acknowledge(first.id)
+        val before = errors.size
+        player!!.prepare()
+        player!!.play()
+        runUntil { errors.size > before }
+        repeat(3) { settle() }
+        assertEquals("pwr=${player!!.playWhenReady}", true, interruptions.current.value != null)
+    }
+
+    @Test
     fun `a playback error is what the app explains`() {
         play(listOf(File(folder.root, "missing.flac")))
         runUntil { player!!.playerError != null }
@@ -415,13 +429,22 @@ class UnplayableTrackTest {
     }
 
     @Test
-    fun `the auto-skip switch is off by default and keeps its setting`() {
+    fun `auto skip is on for new installs and preserves an existing explicit false`() {
         val settings = UnplayableTrackSettings(context)
-        assertFalse(settings.skip.value)
+        assertTrue(settings.skip.value)
 
-        settings.setSkip(true)
+        settings.setSkip(false)
 
-        assertTrue(UnplayableTrackSettings(context).skip.value)
+        assertFalse(UnplayableTrackSettings(context).skip.value)
+    }
+
+    @Test
+    fun `a duplicate callback for an acknowledged pause does not create another explanation`() {
+        interruptions.interrupted(PlaybackProblem.UNPLAYABLE_TRACK, "1", "One")
+        interruptions.acknowledge(checkNotNull(interruptions.current.value).id)
+        interruptions.interrupted(PlaybackProblem.UNPLAYABLE_TRACK, "1", "One")
+
+        assertNull(interruptions.current.value)
     }
 
     /** Stands in for the silent paths the guard does not stop, such as an audio track turned off. */

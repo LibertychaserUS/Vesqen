@@ -1167,4 +1167,5 @@
     <string name="usb_pause_for_quality">厳密な出力ができないときは一時停止</string>
     <string name="usb_pause_for_quality_body">曲の変換が必要なとき、または厳密な出力の試用期間が終了したときに一時停止します。</string>
     <string name="usb_skip_incompatible">この曲をスキップ</string>
+    <string name="usb_pause_notification">厳密な USB 出力を一時停止しました。理由は Vesqen で確認できます。</string>
 </resources>
