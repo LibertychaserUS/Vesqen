@@ -110,7 +110,30 @@ class LegacyUsbRecoveryTest {
     @Test fun `a marker with a saved configuration still requires confirmation on a multi configuration DAC`() {
         attach(ConfigSpec(1, 1), ConfigSpec(2, 5))
         assertTrue(prefs.edit().putInt("configuration_value", 1).commit())
-        assertNotNull(recover().failure)
+        assertEquals("direct_usb.recovery_reconnect", recover().code)
+        assertTrue(RecoveryConnectionShadow.operations.isEmpty())
+        assertTrue(prefs.contains("volume_before"))
+    }
+
+    @Test fun `a saved configuration that cannot be confirmed asks the user to reconnect`() {
+        attach(ConfigSpec(1, 1), ConfigSpec(2, 5))
+        assertTrue(prefs.edit().putInt("configuration_value", 1).commit())
+        RecoveryConnectionShadow.activeValue = null
+        val unread = recover().code
+        RecoveryConnectionShadow.activeValue = 2
+        val other = recover().code
+        assertEquals("direct_usb.recovery_reconnect", unread)
+        assertEquals("direct_usb.recovery_reconnect", other)
+        assertTrue(RecoveryConnectionShadow.operations.isEmpty())
+        assertTrue(prefs.contains("volume_before"))
+    }
+
+    @Test fun `a configuration change before claiming interfaces asks for reconnection`() {
+        attach(ConfigSpec(1, 1), ConfigSpec(2, 5))
+        assertTrue(prefs.edit().putInt("configuration_value", 1).commit())
+        RecoveryConnectionShadow.activeValue = 1
+        RecoveryConnectionShadow.activeAfterFirstRead = 2
+        assertEquals("direct_usb.recovery_reconnect", recover().code)
         assertTrue(RecoveryConnectionShadow.operations.isEmpty())
         assertTrue(prefs.contains("volume_before"))
     }

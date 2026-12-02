@@ -539,8 +539,10 @@ internal class AndroidDirectUsbRoute(
             val fallback = device.legacyRecoveryFallback(topology, marker)
             val configuration = device.activeUsbConfiguration(connection, fallback)
             val active = configuration?.let { topology.forConfiguration(it.id) }
-            if (configuration == null || active == null) {
-                return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, unidentified)
+            if (configuration == null || active == null ||
+                (marker.configurationValue != null && marker.configurationValue != configuration.id)
+            ) {
+                return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, DirectUsbFailure.Reason.RECOVERY_RECONNECT.decisionCode())
             }
             val link = AndroidUsbLink(device, connection, configuration, legacyRecoveryFallback = fallback)
             recoveryOwnsConnection = true
@@ -560,10 +562,12 @@ internal class AndroidDirectUsbRoute(
         control.execute {
             val result = try {
                 Result.success(probe())
-            } catch (revoked: SecurityException) {
-                Result.failure(revoked)
-            } catch (unavailable: IllegalStateException) {
-                Result.failure(unavailable)
+            } catch (failure: RuntimeException) {
+                Result.failure(failure)
+            } catch (fatal: Error) {
+                // Settle the owner's pending handle before this worker reports the fatal error.
+                main.post { onMain(Result.failure(IllegalStateException("USB device probe failed", fatal))) }
+                throw fatal
             }
             main.post { onMain(result) }
         }

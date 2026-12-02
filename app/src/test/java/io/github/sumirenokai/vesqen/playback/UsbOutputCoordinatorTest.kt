@@ -3253,6 +3253,38 @@ class UsbOutputCoordinatorTest {
 
     @Test
     @Config(shadows = [InspectionConnectionShadow::class])
+    fun `an unexpected probe failure still answers and lets release finish`() {
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678, configurationIds = listOf(1))
+        val memory = PreferencesDirectUsbVolumeMemory(context)
+        assertTrue(memory.confirmIntroduction())
+        val control = Executors.newSingleThreadScheduledExecutor()
+        InspectionConnectionShadow.worker = control.submit<Thread> { Thread.currentThread() }.get(5, TimeUnit.SECONDS)
+        InspectionConnectionShadow.closes = 0
+        InspectionConnectionShadow.configurationReads = 0
+        InspectionConnectionShadow.descriptors = inspectionDescriptors(false)
+        var speedQueries = 0
+        val route = AndroidDirectUsbRoute(context, PreferencesTakeoverMarkerStore(context), DirectUsbVolumeControl(), memory, control) {
+            speedQueries++
+            throw IllegalArgumentException("probe defect")
+        }
+        try {
+            var decision: Result<DirectUsbInspection>? = null
+            route.inspect(SourcePcmFormat(48_000, 16, 2), { true }) { decision = it }
+            repeat(4) { control.submit {}.get(5, TimeUnit.SECONDS); idle() }
+            assertEquals("bus speed must have been queried", 1, speedQueries)
+            var released = false
+            route.release { released = true }
+            repeat(4) { control.submit {}.get(5, TimeUnit.SECONDS); idle() }
+            assertTrue(decision?.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(released)
+            assertEquals(1, InspectionConnectionShadow.closes)
+        } finally {
+            route.close(); control.shutdown(); control.awaitTermination(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
     fun `multi configuration inspection queries the DAC on USB control and delivers Ready on main`() {
         withInspectionRoute(ready = true, multipleConfigurations = true) { route, drainControl ->
             var decision: DirectUsbInspection? = null
