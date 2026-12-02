@@ -72,6 +72,21 @@ class PlaybackProblemNotificationTest {
     }
 
     @Test
+    fun `background playback after process recreation retires the earlier pause`() {
+        postTrackNotification()
+        val recreated = PlaybackInterruptions()
+        val notification = PlaybackProblemNotification(notificationContext)
+        notification.update(recreated.current.value, activityVisible = false)
+        assertEquals(1, manager.activeNotifications.size)
+
+        notification.onPlaybackResumed()
+        assertEquals(0, manager.activeNotifications.size)
+        notification.onForeground(recreated)
+
+        assertNull(recreated.current.value)
+    }
+
+    @Test
     fun `a strict notification restores the failure needed by the dialog`() {
         val old = PlaybackInterruptions()
         old.strictPaused(

@@ -41,6 +41,9 @@ internal class PlaybackProblemNotification(private val context: Context) {
         observedInterruption = interruption != null
     }
 
+    // A recreated service may already have an empty in-memory state while a notice still exists.
+    fun onPlaybackResumed() = cancel()
+
     private fun show(interruption: PlaybackInterruption) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
