@@ -3304,6 +3304,40 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `pausing during a renderer boundary still checks the upcoming track on Play`() {
+        preferences.edit { putBoolean(PAUSE_WHEN_NOT_STRICT, true) }
+        reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "lossy", mimeType = "audio/mpeg")),
+            rendererChecksDirectBoundaries = true)
+        val interruptions = PlaybackInterruptions()
+        repository.addListener { interruptions.strictPaused(it, player.currentMediaItem) }
+        val sink = StrictPcmAudioSink(object : AudioOutputProvider by direct.provider {
+            override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig) = outputConfig()
+            override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput =
+                throw AssertionError("The pending pause decision let the next track open the DAC")
+        }, beforePeriod = coordinator::directBoundaryAction)
+        sink.play()
+        sink.configure(boundaryConfig(1))
+        val upcoming = pcm()
+        assertFalse(sink.handleBuffer(upcoming, 0, 1))
+
+        player.pause()
+        sink.pause()
+        idle()
+        assertNull(interruptions.current.value)
+        assertEquals("first", player.currentMediaItem?.mediaId)
+
+        player.play()
+        sink.play()
+        idle()
+        assertFalse(sink.handleBuffer(upcoming, 0, 1))
+        idle()
+
+        assertStatus(UsbOutputPhase.FAILED, "strict_usb.pause_lossy_source")
+        assertEquals("lossy", interruptions.current.value?.trackTitle)
+        assertTrue(upcoming.hasRemaining())
+    }
+
+    @Test
     fun `the renderer boundary pauses a lossy track once and explains the next track`() {
         preferences.edit { putBoolean(PAUSE_WHEN_NOT_STRICT, true) }
         reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "lossy", mimeType = "audio/mpeg")),

@@ -1611,24 +1611,27 @@ internal class UsbOutputCoordinator(
         if (!expired && (quality == null || !preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false))) return null
         val generation = synchronized(lock) { configurationGeneration }
         val sourceGeneration = directSourceGeneration
-        return { allowPlayback ->
+        return { resolve ->
             mainHandler.post {
                 val activePlayer = player
                 if (activePlayer == null || !isGenerationCurrent(generation) || directRoute?.streaming != true) {
-                    allowPlayback()
+                    resolve(DirectBoundaryDecision.ALLOW)
                     return@post
                 }
                 val timeline = activePlayer.currentTimeline
                 val target = timeline.getIndexOfPeriod(periodUid)
                 if (target == C.INDEX_UNSET ||
                     (sourceGeneration != directSourceGeneration && target != activePlayer.currentPeriodIndex)) {
-                    allowPlayback()
+                    resolve(DirectBoundaryDecision.ALLOW)
                     return@post
                 }
                 val currentlyExpired = !strictOutputAllowed()
-                if (!activePlayer.playWhenReady ||
-                    (!currentlyExpired && (quality == null || !preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false)))) {
-                    allowPlayback()
+                if (!currentlyExpired && (quality == null || !preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false))) {
+                    resolve(DirectBoundaryDecision.ALLOW)
+                    return@post
+                }
+                if (!activePlayer.playWhenReady) {
+                    resolve(DirectBoundaryDecision.RECHECK_ON_PLAY)
                     return@post
                 }
                 // Media3 may still expose the drained predecessor. Attribute this decision to
@@ -1636,7 +1639,7 @@ internal class UsbOutputCoordinator(
                 selectDirectBoundaryItem(activePlayer, periodUid)
                 if (!isGenerationCurrent(generation)) return@post
                 if (currentlyExpired) handleExpiredTrial(UsbOutputFailureOrigin.TRACK_TRANSITION)
-                else if (!requestPauseForSourceQuality(UsbOutputFailureOrigin.TRACK_TRANSITION)) allowPlayback()
+                else if (!requestPauseForSourceQuality(UsbOutputFailureOrigin.TRACK_TRANSITION)) resolve(DirectBoundaryDecision.ALLOW)
             }
         }
     }
