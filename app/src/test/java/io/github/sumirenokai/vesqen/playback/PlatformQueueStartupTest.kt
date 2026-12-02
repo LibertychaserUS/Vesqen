@@ -90,6 +90,39 @@ class PlatformQueueStartupTest {
         assertTrue(waiting.isCancelled)
     }
 
+    @Test fun removingTaskWhilePlayingKeepsForegroundServiceAndRoute() = verifyTaskRemoval(playing = true)
+
+    @Test fun removingTaskWhilePausedStopsServiceAndClosesRoute() = verifyTaskRemoval(playing = false)
+
+    private fun verifyTaskRemoval(playing: Boolean) {
+        service.onCreate()
+        session.player = object : androidx.media3.common.ForwardingPlayer(player) {
+            override fun isPlaying() = playing
+        }
+        service.addSession(session)
+        val notifications = ReflectionHelpers.getField<Any>(service, "mediaNotificationManager")
+        ReflectionHelpers.setField(notifications, "startedInForeground", true)
+        val ownedRoute = ReflectionHelpers.getField<DirectUsbRoute?>(service, "directUsbRoute")
+        var closed = false
+        val route = java.lang.reflect.Proxy.newProxyInstance(DirectUsbRoute::class.java.classLoader,
+            arrayOf(DirectUsbRoute::class.java)) { _, method, _ ->
+                if (method.name == "close") {
+                    ownedRoute?.close()
+                    closed = true
+                }
+                null
+            } as DirectUsbRoute
+        ReflectionHelpers.setField(service, "directUsbRoute", route)
+        service.onTaskRemoved(android.content.Intent())
+        org.junit.Assert.assertEquals(!playing, org.robolectric.Shadows.shadowOf(service).isStoppedBySelf)
+        assertFalse(closed)
+        if (!playing) {
+            lifecycle.destroy()
+            destroyed = true
+            assertTrue(closed)
+        }
+    }
+
     private fun controller(packageName: String, version: Int = MediaLibraryInfo.VERSION_INT, hints: Bundle = Bundle.EMPTY) =
         MediaSession.ControllerInfo.createTestOnlyControllerInfo(packageName, Process.myPid(), Process.myUid(),
             version, MediaLibraryInfo.INTERFACE_VERSION, true, hints, true)

@@ -50,6 +50,7 @@ class DirectUsbAudioOutput(
     interface PlaybackListener {
         fun onActiveChanged(active: Boolean)
         fun onFailed(failure: DirectUsbFailure)
+        fun onOutputInterrupted(durationMs: Long) = Unit
     }
 
     /**
@@ -71,6 +72,7 @@ class DirectUsbAudioOutput(
     private var latticeBits = sourceBits
     private var converter = ExactPcmConverter(encoding, plan.channels, sourceBits, plan.bitResolution, plan.subslotBytes)
     private val clock = UsbMediaClock(plan.sampleRateHz)
+    private val deliveryTime = UsbDeliveryTime(plan.sampleRateHz)
     private val scratch = ByteBuffer.allocateDirect(SCRATCH_FRAMES * plan.frameBytes).also { it.limit(0) }
     private val prefillFrames = plan.sampleRateHz / PREFILL_DIVISOR
     private val listeners = CopyOnWriteArrayList<AudioOutput.Listener>()
@@ -164,6 +166,11 @@ class DirectUsbAudioOutput(
         // Null until the stream reached this output's epoch: none of its audio has gone out yet.
         val stats = target.readStats() ?: return null
         stats.asFailure()?.let(::report)
+        if (!released && running && !endRequested && !failureReported) {
+            deliveryTime.sample(android.os.SystemClock.elapsedRealtime(), stats.mediaFramesDelivered)?.let {
+                sources.first().listener?.onOutputInterrupted(it)
+            }
+        }
         reportDelivery(stats.lastDeliveredMediaFrame.takeIf { !released && running && !failureReported }, stats.mediaFramesProcessed)
         return stats
     }
@@ -239,6 +246,10 @@ class DirectUsbAudioOutput(
         if (wantRunning != running && ready) {
             target.setRunning(wantRunning)
             running = wantRunning
+            deliveryTime.reset()
+            if (running && !endRequested) target.readStats()?.let {
+                deliveryTime.sample(android.os.SystemClock.elapsedRealtime(), it.mediaFramesDelivered)
+            }
         }
     }
 
@@ -278,6 +289,41 @@ class DirectUsbAudioOutput(
 
         private const val SCRATCH_FRAMES = 2048
         private const val PREFILL_DIVISOR = 10
+    }
+}
+
+/** Compares elapsed time (including suspend) with delivered media time within one running epoch. */
+private class UsbDeliveryTime(private val rate: Int) {
+    private var lastMs = -1L
+    private var lastFrames = 0L
+    // Keep fractional frames across short renderer polls.
+    private var deficit = 0L
+    private var reported = false
+
+    fun reset() {
+        lastMs = -1L
+        deficit = 0
+        reported = false
+    }
+
+    fun sample(nowMs: Long, frames: Long): Long? {
+        val elapsed = nowMs - lastMs
+        val delivered = frames - lastFrames
+        val initialized = lastMs >= 0
+        lastMs = nowMs
+        lastFrames = frames
+        if (!initialized) return null
+
+        val missing = elapsed * rate - delivered * 1000
+        if (reported && delivered > 0 && missing <= 0) {
+            deficit = 0
+            reported = false
+        }
+        deficit = (deficit + missing).coerceAtLeast(0)
+        val durationMs = deficit / rate
+        if (reported || durationMs < 500) return null
+        reported = true
+        return durationMs
     }
 }
 

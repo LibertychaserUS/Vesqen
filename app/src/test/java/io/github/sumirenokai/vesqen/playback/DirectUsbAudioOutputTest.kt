@@ -44,6 +44,39 @@ class DirectUsbAudioOutputTest {
     )
     private val prefillFrames = 4800
 
+    @Test fun `missing delivered time reports one interruption per stall and excludes pauses`() {
+        val handle = FakeHandle()
+        val gaps = mutableListOf<Long>()
+        val listener = object : DirectUsbAudioOutput.PlaybackListener {
+            override fun onActiveChanged(active: Boolean) = Unit
+            override fun onFailed(failure: DirectUsbFailure) = throw AssertionError(failure)
+            override fun onOutputInterrupted(durationMs: Long) { gaps += durationMs }
+        }
+        val output = DirectUsbAudioOutput(plan, UsbPcmEncoding.INT16, 16, handle, listenerFactory = { listener })
+        output.play()
+        output.write(pcm(prefillFrames), 1, 0)
+        fun sample(ms: Long, frames: Long) {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(ms))
+            handle.delivered += frames
+            output.positionUs
+        }
+        sample(0, 0)
+        sample(600, 4800) // 100 ms delivered, 500 ms missing.
+        sample(400, 0)
+        assertEquals(listOf(500L), gaps)
+        sample(100, 4800)
+        output.pause()
+        sample(5000, 0)
+        output.play()
+        sample(0, 0)
+        sample(499, 0)
+        assertEquals(listOf(500L), gaps)
+        sample(2, 0)
+        assertEquals(listOf(500L, 501L), gaps)
+        assertFalse(output.isStalled)
+        assertTrue(output.write(pcm(1), 1, 0))
+    }
+
     /** One output's handle as the session gives it; whether its epoch is acknowledged is up to the test. */
     private class FakeHandle(private val acceptAtMost: () -> Int = { Int.MAX_VALUE }) : UsbOutputHandle {
         override val epoch = 0L

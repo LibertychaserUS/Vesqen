@@ -293,6 +293,7 @@ enum class TelemetryEventKind {
     OUTPUT_INITIALIZED,
     USB_ATTACHED,
     USB_DETACHED,
+    USB_OUTPUT,
     DIAGNOSTIC_RECORDING_STARTED,
     DIAGNOSTIC_RECORDING_STOPPED,
     ERROR,
@@ -315,6 +316,7 @@ data class TelemetryEvent(
     val code: String,
     val playbackSessionId: String? = null,
     val relatedMetricIds: Set<TelemetryMetricId> = emptySet(),
+    val interruptionDurationMs: Long? = null,
 ) {
     init {
         require(sequence >= 0) { "Telemetry event sequence cannot be negative" }

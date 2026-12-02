@@ -368,6 +368,8 @@ class PlaybackService : MediaSessionService() {
                 (application as VesqenApplication).directUsbMarkers,
                 (application as VesqenApplication).directUsbVolume,
                 (application as VesqenApplication).directUsbVolumeMemory,
+                onDuckIgnored = telemetry::recordIgnoredUsbDuck,
+                onOutputInterrupted = telemetry::recordUsbOutputInterruption,
             )
         } else null
         directUsbRoute = directRoute
@@ -377,6 +379,7 @@ class PlaybackService : MediaSessionService() {
             outputStateRepository,
             strictOutputAllowed = (application as VesqenApplication).premiumAccess::strictOutputAllowed,
             directRoute = directRoute,
+            onDuckIgnored = telemetry::recordIgnoredUsbDuck,
             onPlayerStopping = { sleepTimer?.onPlayerStopping(it) },
         ).also {
             usbOutputCoordinator = it

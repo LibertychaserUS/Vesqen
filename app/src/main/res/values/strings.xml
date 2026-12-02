@@ -1189,4 +1189,6 @@
     <string name="folder_scope_continuous">Continue through folders</string>
     <string name="folder_previous">Previous folder</string>
     <string name="folder_next">Next folder</string>
+    <string name="usb_event_interrupted">USB output was interrupted for about %1$.1f seconds.</string>
+    <string name="usb_event_duck_ignored">A request to lower the volume was ignored.</string>
 </resources>

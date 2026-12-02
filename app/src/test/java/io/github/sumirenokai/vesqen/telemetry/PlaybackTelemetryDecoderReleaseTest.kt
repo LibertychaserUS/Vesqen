@@ -70,6 +70,19 @@ class PlaybackTelemetryDecoderReleaseTest {
         assertTrue(afterRelease.metric(TelemetryMetricCatalog.DECODER_OUTPUT_SAMPLE_RATE)?.evidence is TelemetryEvidence.Unavailable)
     }
 
+    @Test fun `ignored volume requests are recorded once per playback session`() = runBlocking {
+        fun select(period: MediaSource.MediaPeriodId) = telemetry.onMediaItemTransition(event(period, period),
+            MediaItem.fromUri("file:///test/sample.wav"), Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        select(first)
+        telemetry.recordIgnoredUsbDuck()
+        telemetry.recordIgnoredUsbDuck()
+        select(next)
+        telemetry.recordIgnoredUsbDuck()
+        val events = snapshot().recentEvents.filter { it.code == "usb.duck_ignored" }
+        assertEquals(2, events.size)
+        assertEquals(2, events.map { it.playbackSessionId }.distinct().size)
+    }
+
     private suspend fun snapshot(): TelemetrySnapshot = withTimeout(5_000) {
         telemetry.observe(TelemetryObservation(selection = TelemetryMetricSelection.Explicit(setOf(
             TelemetryMetricCatalog.DECODER_INPUT_SAMPLE_RATE,

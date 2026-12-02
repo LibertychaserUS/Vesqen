@@ -24,6 +24,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.edit
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -61,6 +62,7 @@ internal class UsbOutputCoordinator(
      * device. Null when the build leaves it off (`vesqen.directUsb`).
      */
     private val directRoute: DirectUsbRoute? = null,
+    private val onDuckIgnored: () -> Unit = {},
     private val onPlayerStopping: (forOutputReturn: Boolean) -> Unit = {},
 ) : ForwardingAudioOutputProvider(
     AudioTrackAudioOutputProvider.Builder(context.applicationContext).build(),
@@ -81,6 +83,8 @@ internal class UsbOutputCoordinator(
         mixerApiAvailable = MixerBitPerfectAdapterFactory.isPlatformApiAvailable(),
     )
 
+    @Volatile private var playerVolume = 1f
+    private var rebuildingDirectPlayer = false
     private var player: ExoPlayer? = null
     private var mode = preferences.getString(MODE_KEY, null)?.let { stored ->
         UsbOutputMode.entries.firstOrNull { it.name == stored }
@@ -140,7 +144,7 @@ internal class UsbOutputCoordinator(
     private var returnedAfterPause = false
     private val pauseReleaseMonitor = directRoute?.let {
         UsbPauseReleaseMonitor(appContext, mainHandler) {
-            if (!closed && directSelected && !interrupted && !returning && player?.playWhenReady == false) {
+            if (!closed && directSelected && !interrupted && !returning) {
                 returnDirect(it, resume = false, UsbOutputFailureOrigin.USER_PLAYBACK, pausedReturn = true)
             }
         }
@@ -231,6 +235,7 @@ internal class UsbOutputCoordinator(
     fun attachPlayer(player: ExoPlayer) {
         check(this.player == null) { "USB output coordinator already has a player" }
         this.player = player
+        playerVolume = player.volume
         UsbAttachActivity.syncEnabled(appContext)
         player.addListener(this)
         audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler)
@@ -453,7 +458,7 @@ internal class UsbOutputCoordinator(
             pauseReleaseMonitor?.setPaused(false)
         } else if ((reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
                 reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) && !internalPauseInProgress &&
-            !interrupted && directRoute?.streaming == true) {
+            !returning && !interrupted && directRoute?.streaming == true) {
             pauseReleaseMonitor?.setPaused(true)
         }
         if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
@@ -629,13 +634,26 @@ internal class UsbOutputCoordinator(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState != player?.playbackState || (playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED)) return
+        if (playbackState != player?.playbackState) return
+        if (playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED) {
+            if (player?.playWhenReady == true) pauseReleaseMonitor?.setPaused(false)
+            return
+        }
+        if (playbackState == Player.STATE_IDLE) retainStoppedDeviceUntilPauseDeadline()
         if (interrupted) cancelInterruptedPlayback()
         suspendActiveOfficialOutput()
         if (directOutputOpened) {
             directRoute?.invalidateOutput()
             directSources.clear()
             publishDirectActiveIfPlaying()
+        }
+    }
+
+    override fun onPlayerError(error: PlaybackException) = retainStoppedDeviceUntilPauseDeadline()
+
+    private fun retainStoppedDeviceUntilPauseDeadline() {
+        if (!closed && !returning && !recovering && !interrupted && !rebuildingDirectPlayer && directRoute?.streaming == true) {
+            pauseReleaseMonitor?.setPaused(true)
         }
     }
 
@@ -652,6 +670,7 @@ internal class UsbOutputCoordinator(
     }
 
     override fun onVolumeChanged(volume: Float) {
+        playerVolume = volume
         if (currentMode() == UsbOutputMode.STRICT_BIT_PERFECT && volume != 1f) {
             failClosed(UsbOutputFailure.PROCESSING_NOT_NEUTRAL, "strict_usb.software_volume_changed")
         }
@@ -981,6 +1000,7 @@ internal class UsbOutputCoordinator(
                 createdOutput,
                 StrictGatedAudioOutput(
                     delegateOutput = createdOutput,
+                    ignoreDuck = { ignoreDuck(strictPlan.generation) },
                     onGatedPlay = {
                         createdTrack?.let(::requestRouteReverification)
                     },
@@ -1099,12 +1119,18 @@ internal class UsbOutputCoordinator(
         }
     }
 
+    private fun ignoreDuck(generation: Long?): Boolean {
+        if (playerVolume != 1f) return false
+        if (generation != null && isGenerationCurrent(generation)) onDuckIgnored()
+        return true
+    }
+
     private fun pendingStrictOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
         val expectedGeneration = synchronized(lock) {
             configurationGeneration.takeIf { mode == UsbOutputMode.STRICT_BIT_PERFECT && !closed }
         }
         return try {
-            StrictGatedAudioOutput(super.getAudioOutput(config)) {
+            StrictGatedAudioOutput(super.getAudioOutput(config), ignoreDuck = { ignoreDuck(expectedGeneration) }) {
                 if (expectedGeneration != null) {
                     failClosed(
                         UsbOutputFailure.PROCESSING_NOT_NEUTRAL,
@@ -1633,6 +1659,10 @@ internal class UsbOutputCoordinator(
         }
         // stop() abandons Media3's focus request, so an interruption keeps the renderer
         // suppressed or backpressured until the existing focus owner can report a gain.
+        if (pausedReturn) {
+            communicationMonitor?.setEnabled(false)
+            player?.pause()
+        }
         if (stopPlayer) {
             player?.let(::stopForOutputChange)
             publishReturning()
@@ -1828,10 +1858,15 @@ internal class UsbOutputCoordinator(
             }
             activePlayer.setPreferredAudioDevice(null)
             // Media3 resets the sink on stop(), which is where the selecting sink turns to the
-            // strict sink and the session's outputs.
+            // strict sink and the session's outputs. Its internal IDLE is not an external stop.
             if (activePlayer.mediaItemCount > 0) {
-                activePlayer.stop()
-                activePlayer.prepare()
+                rebuildingDirectPlayer = true
+                try {
+                    activePlayer.stop()
+                    activePlayer.prepare()
+                } finally {
+                    rebuildingDirectPlayer = false
+                }
             }
             resumeAfterDirectRebuild(activePlayer, generation)
         }
@@ -2259,6 +2294,7 @@ internal fun cleanupExceptionTypes(failure: Throwable): Set<String> {
 internal class StrictGatedAudioOutput(
     private val delegateOutput: AudioOutput,
     private val onGatedPlay: () -> Unit = {},
+    private val ignoreDuck: () -> Boolean = { false },
     private val onNonNeutralVolume: (Float) -> Unit = {},
 ) : ForwardingAudioOutput(delegateOutput) {
     private val gateLock = Any()
@@ -2273,6 +2309,7 @@ internal class StrictGatedAudioOutput(
     }
 
     override fun setVolume(volume: Float) {
+        if (volume != 1f && ignoreDuck()) return
         var nonNeutralVolume = false
         synchronized(gateLock) {
             requestedVolume = volume

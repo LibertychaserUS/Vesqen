@@ -1138,6 +1138,44 @@ class UsbOutputCoordinatorTest {
         assertFalse(output.write(pcm(), 1, 0))
     }
 
+    @Test
+    fun `stop with play intent uses the thirty second DAC release deadline`() {
+        reachDirectActive()
+        player.stop()
+        idle()
+        assertTrue(player.playWhenReady)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(29))
+        assertFalse("release" in direct.calls)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertEquals(1, direct.calls.count { it == "release" })
+        assertFalse("takeOver" in direct.calls)
+    }
+
+    @Test
+    fun `non USB source error releases immediately with screen off`() {
+        reachDirectActive()
+        shadowOf(context.getSystemService(android.os.PowerManager::class.java)).setIsInteractive(false)
+        coordinator.onPlayerError(androidx.media3.common.PlaybackException(
+            "source error", null, androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND))
+        idle()
+        assertEquals(1, direct.calls.count { it == "release" })
+        assertFalse("takeOver" in direct.calls)
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun `paused DAC return cancels legacy communication polling`() {
+        shadowOf(context).grantPermissions(context.packageName + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        reachDirectActive()
+        val monitor = ReflectionHelpers.getField<UsbCommunicationMonitor>(coordinator, "communicationMonitor")
+        val poll = ReflectionHelpers.getField<Runnable>(monitor, "poll")
+        val handler = ReflectionHelpers.getField<Handler>(monitor, "handler")
+        assertTrue(handler.hasCallbacks(poll))
+        returnPausedDirectDevice()(RELEASED)
+        idle()
+        assertFalse(handler.hasCallbacks(poll))
+    }
+
     // Non-neutral processing
 
     @Test
@@ -1174,14 +1212,14 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
-    fun `a non neutral volume on the output fails closed`() {
+    fun `official output ignores duck when the player volume is unity`() {
         val output = reachActive()
 
         output.setVolume(0.2f)
         idle()
 
-        assertProcessingFailure("strict_usb.output_volume_not_neutral")
-        assertFalse(output.write(pcm(), 1, 0))
+        assertEquals(UsbOutputPhase.ACTIVE, status().phase)
+        assertTrue(output.write(pcm(), 1, 0))
     }
 
     @Test
@@ -1339,7 +1377,7 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
-    fun `an output that is still current can fail its attempt`() {
+    fun `duck cannot open or fail a pending official output`() {
         connectDacWithMixer()
         start()
         loadTrack()
@@ -1349,7 +1387,8 @@ class UsbOutputCoordinatorTest {
         pending.setVolume(0.2f)
         idle()
 
-        assertProcessingFailure("strict_usb.output_volume_not_neutral")
+        assertFalse(status().phase == UsbOutputPhase.FAILED)
+        assertFalse(pending.write(pcm(), 1, 0))
     }
 
     @Test
