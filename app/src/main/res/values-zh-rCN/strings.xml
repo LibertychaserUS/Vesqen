@@ -1157,4 +1157,6 @@
     <string name="folder_scope_continuous">连续播放文件夹</string>
     <string name="folder_previous">上一个文件夹</string>
     <string name="folder_next">下一个文件夹</string>
+    <string name="usb_event_interrupted">USB 输出中断约 %1$.1f 秒。</string>
+    <string name="usb_event_duck_ignored">已忽略降低音量请求。</string>
 </resources>

@@ -135,6 +135,7 @@ class AndroidPlaybackTelemetry internal constructor(
     private var lastUnderrunFeedGapMs: Long? = null
     private var underrunObservedAt: TelemetryInstant? = null
     private var formatChangeCount = 0L
+    private var duckRecorded = false
     private val recentEvents = ArrayDeque<TelemetryEvent>()
 
     internal val transferListener: TransferListener
@@ -2139,6 +2140,22 @@ class AndroidPlaybackTelemetry internal constructor(
         }
     }
 
+    internal fun recordIgnoredUsbDuck() {
+        synchronized(stateLock) {
+            if (sessionId == null || duckRecorded) return
+            duckRecorded = true
+            recordEventLocked(TelemetryEventKind.USB_OUTPUT, TelemetryEventSeverity.INFO, clock.now(), "usb.duck_ignored")
+        }
+    }
+
+    internal fun recordUsbOutputInterruption(durationMs: Long) {
+        synchronized(stateLock) {
+            if (sessionId == null) return
+            recordEventLocked(TelemetryEventKind.USB_OUTPUT, TelemetryEventSeverity.WARNING, clock.now(),
+                "usb.output_interrupted", interruptionDurationMs = durationMs)
+        }
+    }
+
     private fun recordEventLocked(
         kind: TelemetryEventKind,
         severity: TelemetryEventSeverity,
@@ -2146,6 +2163,7 @@ class AndroidPlaybackTelemetry internal constructor(
         code: String,
         playbackSessionId: String? = sessionId,
         relatedMetricIds: Set<TelemetryMetricId> = emptySet(),
+        interruptionDurationMs: Long? = null,
     ) {
         recentEvents.addLast(
             TelemetryEvent(
@@ -2157,6 +2175,7 @@ class AndroidPlaybackTelemetry internal constructor(
                 code = code,
                 playbackSessionId = playbackSessionId,
                 relatedMetricIds = relatedMetricIds,
+                interruptionDurationMs = interruptionDurationMs,
             ),
         )
         while (recentEvents.size > MAX_RECENT_EVENTS) recentEvents.removeFirst()
@@ -2200,6 +2219,7 @@ class AndroidPlaybackTelemetry internal constructor(
     }
 
     private fun resetSessionScopedFactsLocked() {
+        duckRecorded = false
         sessionId = null
         activeMediaPeriodId = null
         sourceFacts = null

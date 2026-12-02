@@ -1157,4 +1157,6 @@
     <string name="folder_scope_continuous">フォルダを続けて再生</string>
     <string name="folder_previous">前のフォルダ</string>
     <string name="folder_next">次のフォルダ</string>
+    <string name="usb_event_interrupted">USB 出力が約 %1$.1f 秒間中断しました。</string>
+    <string name="usb_event_duck_ignored">音量を下げる要求を無視しました。</string>
 </resources>

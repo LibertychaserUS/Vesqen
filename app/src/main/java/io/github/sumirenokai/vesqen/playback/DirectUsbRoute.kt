@@ -286,8 +286,10 @@ private class OutputSource(
     val token: Any,
     private val onActive: (Boolean) -> Unit,
     private val onFailure: (DirectUsbFailure) -> Unit,
+    private val onInterrupted: (Long) -> Unit,
 ) : DirectUsbAudioOutput.PlaybackListener {
     override fun onActiveChanged(active: Boolean) = onActive(active)
+    override fun onOutputInterrupted(durationMs: Long) = onInterrupted(durationMs)
 
     override fun onFailed(failure: DirectUsbFailure) = onFailure(failure)
 }
@@ -336,6 +338,8 @@ internal class AndroidDirectUsbRoute(
     private val volumes: DirectUsbVolumeControl,
     private val volumeMemory: DirectUsbVolumeMemory,
     private val control: ScheduledExecutorService = sharedControl,
+    private val onDuckIgnored: () -> Unit = {},
+    private val onOutputInterrupted: (Long) -> Unit = {},
     private val busSpeed: (Int) -> UsbStreamEngine.SpeedQuery = { UsbStreamEngine.busSpeed(it) },
 ) : DirectUsbRoute {
     private val appContext = context.applicationContext
@@ -784,6 +788,7 @@ internal class AndroidDirectUsbRoute(
                         val outputs = DirectUsbAudioOutputProvider(
                             target.initialPlan,
                             openOutput = next::openOutput,
+                            onVolumeIgnored = { if (session === next) onDuckIgnored() },
                             openPlannedOutput = next::openOutput,
                             planForSource = { source -> target.planForSource(source, next) },
                             source = { configuringSource },
@@ -802,6 +807,9 @@ internal class AndroidDirectUsbRoute(
                                 }
                                 OutputSource(
                                     token,
+                                    onInterrupted = { durationMs ->
+                                        if (session === next && outputGeneration == generation) onOutputInterrupted(durationMs)
+                                    },
                                     onActive = { active ->
                                         if (uid != null) main.post {
                                             if (session === next && outputGeneration == generation) listener?.onOutputActive(uid, token, active)

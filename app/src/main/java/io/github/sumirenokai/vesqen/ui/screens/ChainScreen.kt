@@ -977,7 +977,14 @@ private fun ChainRecentEventsPanel(
                                 },
                             )
                         }
-                        Text(text = event.code, style = VesqenDataStyle)
+                        val description = when (event.code) {
+                            "usb.duck_ignored" -> stringResource(R.string.usb_event_duck_ignored)
+                            "usb.output_interrupted" -> event.interruptionDurationMs?.let {
+                                stringResource(R.string.usb_event_interrupted, it / 1000.0)
+                            } ?: event.code
+                            else -> event.code
+                        }
+                        Text(text = description, style = VesqenDataStyle)
                         Text(
                             text = stringResource(
                                 R.string.chain_event_metadata,
@@ -1006,6 +1013,7 @@ private fun telemetryEventKindLabel(kind: TelemetryEventKind): String = stringRe
         TelemetryEventKind.DECODER_INITIALIZED -> R.string.chain_event_kind_decoder_initialized
         TelemetryEventKind.OUTPUT_INITIALIZED -> R.string.chain_event_kind_output_initialized
         TelemetryEventKind.USB_ATTACHED -> R.string.chain_event_kind_usb_attached
+        TelemetryEventKind.USB_OUTPUT -> R.string.settings_strict_usb_output
         TelemetryEventKind.USB_DETACHED -> R.string.chain_event_kind_usb_detached
         TelemetryEventKind.DIAGNOSTIC_RECORDING_STARTED -> R.string.chain_event_kind_diagnostic_started
         TelemetryEventKind.DIAGNOSTIC_RECORDING_STOPPED -> R.string.chain_event_kind_diagnostic_stopped
