@@ -637,7 +637,14 @@ internal class UsbOutputCoordinator(
         val route = directRoute ?: return
         if (!interrupted) {
             interrupted = true
-            resumeAfterInterruption = resume
+            val stoppedWithDac = route.streaming && !rebuildingDirectPlayer && player?.let {
+                it.playbackState == Player.STATE_IDLE || it.playbackState == Player.STATE_ENDED || it.playerError != null
+            } == true
+            if (stoppedWithDac) {
+                cancelInterruptedPlayback()
+            } else {
+                resumeAfterInterruption = resume
+            }
         }
         if (returning || recovering) return
         if (directSelected) {
@@ -664,7 +671,7 @@ internal class UsbOutputCoordinator(
             if (player?.playWhenReady == true) pauseReleaseMonitor?.setPaused(false)
             return
         }
-        if (playbackState == Player.STATE_IDLE) retainStoppedDeviceUntilPauseDeadline()
+        retainStoppedDeviceUntilPauseDeadline()
         if (interrupted) cancelInterruptedPlayback()
         suspendActiveOfficialOutput()
         if (directOutputOpened) {
@@ -1729,7 +1736,8 @@ internal class UsbOutputCoordinator(
     } catch (_: SecurityException) {
         failClosed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_permission_revoked", expectedGeneration = generation)
         null
-    } catch (_: IllegalStateException) {
+    } catch (_: RuntimeException) {
+        // Publishing FAILED also records a structured strict-output error in the device report.
         failClosed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed", expectedGeneration = generation)
         null
     }
@@ -2197,6 +2205,8 @@ internal class UsbOutputCoordinator(
                 decisionCode = "strict_usb.service_stopped",
                 failureOrigin = UsbOutputFailureOrigin.SERVICE_STOP,
             )
+        } else if (stateRepository.snapshot().phase == UsbOutputPhase.APPLYING) {
+            publishSystem()
         }
         player = null
     }
