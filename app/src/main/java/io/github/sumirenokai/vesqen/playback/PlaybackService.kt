@@ -372,7 +372,6 @@ class PlaybackService : MediaSessionService() {
                 (application as VesqenApplication).directUsbMarkers,
                 (application as VesqenApplication).directUsbVolume,
                 (application as VesqenApplication).directUsbVolumeMemory,
-                onDuckIgnored = telemetry::recordIgnoredUsbDuck,
                 onOutputInterrupted = telemetry::recordUsbOutputInterruption,
             )
         } else null

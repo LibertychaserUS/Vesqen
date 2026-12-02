@@ -142,7 +142,7 @@ class DirectUsbAudioOutput(
         listeners.forEach(AudioOutput.Listener::onReleased)
     }
 
-    /** The volume stays at the DAC. Only the focus duck factor can arrive here, and it is ignored (D11). */
+    /** Direct volume stays at the DAC. The coordinator classifies ignored renderer gain (D11). */
     override fun setVolume(volume: Float) {
         if (volume != 1f) onVolumeIgnored(volume)
     }
@@ -296,7 +296,7 @@ class DirectUsbAudioOutput(
 private class UsbDeliveryTime(private val rate: Int) {
     private var lastMs = -1L
     private var lastFrames = 0L
-    // Keep fractional frames across short renderer polls.
+    // Keep fractional frames within an interval with no delivery.
     private var deficit = 0L
     private var reported = false
 
@@ -314,15 +314,15 @@ private class UsbDeliveryTime(private val rate: Int) {
         lastFrames = frames
         if (!initialized) return null
 
-        val missing = elapsed * rate - delivered * 1000
-        if (reported && delivered > 0 && missing <= 0) {
+        deficit = (deficit + elapsed * rate - delivered * 1000).coerceAtLeast(0)
+        val durationMs = (deficit / rate).takeIf { !reported && it >= 500 }
+        if (delivered > 0) {
+            // Check the completed gap before starting a new one on resumed delivery.
             deficit = 0
             reported = false
+        } else if (durationMs != null) {
+            reported = true
         }
-        deficit = (deficit + missing).coerceAtLeast(0)
-        val durationMs = deficit / rate
-        if (reported || durationMs < 500) return null
-        reported = true
         return durationMs
     }
 }

@@ -257,6 +257,13 @@ internal class UsbOutputCoordinator(
                     if (!closed && !directSelected) player.setHandleAudioBecomingNoisy(true)
                 }
 
+                override fun onOutputVolumeIgnored() {
+                    val generation = synchronized(lock) { configurationGeneration }
+                    mainHandler.post {
+                        if (isGenerationCurrent(generation) && directSelected && player.volume == 1f) onDuckIgnored()
+                    }
+                }
+
                 override fun onOutputOpened(periodUid: Any, output: Any, follows: Any?) {
                     if (closed || !directSelected || player.currentTimeline.getIndexOfPeriod(periodUid) == C.INDEX_UNSET) return
                     val predecessor = directSources.lastOrNull { it.token === follows }.takeIf { directOutputOpened }

@@ -119,6 +119,7 @@ class UsbOutputCoordinatorTest {
     )
     private val dac = audioDevice(id = 11)
     private var strictAllowed = true
+    private var ignoredDuckEvents = 0
     private lateinit var coordinator: UsbOutputCoordinator
     private var sleepTimer: PlaybackSleepTimer? = null
 
@@ -134,6 +135,7 @@ class UsbOutputCoordinatorTest {
             mixerAdapter = mixer,
             strictOutputAllowed = { strictAllowed },
             directRoute = direct,
+            onDuckIgnored = { ignoredDuckEvents++ },
             onPlayerStopping = { sleepTimer?.onPlayerStopping(it) },
         )
         coordinator.attachPlayer(player)
@@ -1231,7 +1233,58 @@ class UsbOutputCoordinatorTest {
         assertFalse(handler.hasCallbacks(poll))
     }
 
+    @Test
+    fun `preparing playback after stop cancels the pending DAC return`() {
+        reachDirectActive()
+        player.stop()
+        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(29))
+
+        player.prepare()
+        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+
+        assertTrue(player.playWhenReady)
+        assertFalse("release" in direct.calls)
+    }
+
+    @Test
+    fun `resuming after a source error cancels the pending DAC return`() {
+        reachDirectActive()
+        reportedPlaybackState = Player.STATE_IDLE
+        coordinator.onPlayerError(androidx.media3.common.PlaybackException(
+            "source error", null, androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND))
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(29))
+
+        reportedPlaybackState = Player.STATE_BUFFERING
+        coordinator.onPlaybackStateChanged(Player.STATE_BUFFERING)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+
+        assertFalse("release" in direct.calls)
+    }
+
     // Non-neutral processing
+
+    @Test
+    fun `a user gain change racing the direct sink is never recorded as ducking`() {
+        reachDirectActive()
+        checkNotNull(direct.listener).onOutputVolumeIgnored()
+        player.volume = 0.5f
+        idle()
+
+        assertProcessingFailure("strict_usb.software_volume_changed")
+        assertEquals(0, ignoredDuckEvents)
+    }
+
+    @Test
+    fun `non unity renderer gain with unity player volume records a direct duck`() {
+        reachDirectActive()
+        checkNotNull(direct.listener).onOutputVolumeIgnored()
+        idle()
+
+        assertEquals(1, ignoredDuckEvents)
+        assertStatus(UsbOutputPhase.ACTIVE, "direct_usb.active")
+    }
 
     @Test
     fun `software volume while active fails closed`() {
