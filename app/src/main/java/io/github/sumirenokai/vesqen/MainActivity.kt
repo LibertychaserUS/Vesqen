@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import io.github.sumirenokai.vesqen.playback.PlaybackProblemNotification
 import io.github.sumirenokai.vesqen.ui.LocalStorageScan
 import io.github.sumirenokai.vesqen.ui.theme.VesqenTheme
 import io.github.sumirenokai.vesqen.ui.VesqenApp
@@ -30,7 +31,7 @@ import io.github.sumirenokai.vesqen.ui.screens.LocalDsdConversionSettings
 class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
-        io.github.sumirenokai.vesqen.playback.PlaybackProblemNotification(this).cancel()
+        PlaybackProblemNotification(this).onForeground((application as VesqenApplication).playbackInterruptions)
     }
 
     /** Counts requests to show the Pro features page, such as after an activation link (#120). */

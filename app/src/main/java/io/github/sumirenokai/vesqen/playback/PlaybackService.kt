@@ -439,11 +439,7 @@ class PlaybackService : MediaSessionService() {
         val problemNotification = PlaybackProblemNotification(this)
         serviceScope.launch {
             interruptions.current.collect { interruption ->
-                when {
-                    interruption == null -> problemNotification.cancel()
-                    // In the app, its dialog explains the stop instead.
-                    !(application as VesqenApplication).mainActivityVisible -> problemNotification.show(interruption)
-                }
+                problemNotification.update(interruption, (application as VesqenApplication).mainActivityVisible)
             }
         }
         telemetry.attachPlayer(player)
