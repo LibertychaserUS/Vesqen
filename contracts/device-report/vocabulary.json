@@ -263,7 +263,8 @@
       "BIT PERFECT FAILED",
       "BIT PERFECT REQUESTED",
       "BIT PERFECT VERIFIED",
-      "SYSTEM MIXED"
+      "SYSTEM MIXED",
+      "TRACK NOT STRICT"
     ],
     "directModes": [
       "bitstream",
