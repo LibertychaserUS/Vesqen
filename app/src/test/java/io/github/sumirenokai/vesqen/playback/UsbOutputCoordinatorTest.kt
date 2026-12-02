@@ -1837,6 +1837,17 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `a policy refusal of the next item names and selects that item`() {
+        reachDirectActive(listOf(mediaItem(mediaId = "a"), mediaItem(mediaId = "b", sampleRateHz = 352_800)))
+        val next = player.currentTimeline.getUidOfPeriod(1)
+        checkNotNull(direct.listener).onFailed(DirectUsbFailure(DirectUsbFailure.Reason.SAMPLE_RATE_UNSUPPORTED, "352800 Hz"), null, periodUid = next)
+        idle()
+        assertEquals("b", player.currentMediaItem?.mediaId)
+        assertStatus(UsbOutputPhase.FAILED, "direct_usb.rate_unsupported")
+        assertEquals(1, published.count { it.phase == UsbOutputPhase.FAILED })
+    }
+
+    @Test
     fun `a first buffer error is applied after the route posts output creation`() {
         reachDirectActive()
         val period = player.currentTimeline.getUidOfPeriod(player.currentPeriodIndex)

@@ -291,6 +291,10 @@ internal class UsbOutputCoordinator(
                         if (periodUid != null && player.currentTimeline.getIndexOfPeriod(periodUid) == C.INDEX_UNSET) return@post
                         if (output != null && directSources.none { it.token === output }) return@post
                         val (reason, code) = failure.toStrictFailure()
+                        if (periodUid != null && output == null && reason == UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED) {
+                            val activePlayer = player ?: return@post
+                            selectDirectBoundaryItem(activePlayer, periodUid)
+                        }
                         failClosed(reason, code, expectedGeneration = generation, directDetails = details, selectedDirectFailure = true)
                     }
                 }
@@ -1598,12 +1602,19 @@ internal class UsbOutputCoordinator(
                     (sourceGeneration != directSourceGeneration && target != activePlayer.currentPeriodIndex)) return@post
                 // On some transitions Media3's public item is still the drained predecessor.
                 // Select the rejected item before rebuilding or publishing the reason.
-                if (target != activePlayer.currentPeriodIndex) {
-                    activePlayer.seekToDefaultPosition(timeline.getPeriod(target, androidx.media3.common.Timeline.Period()).windowIndex)
-                }
+                selectDirectBoundaryItem(activePlayer, periodUid)
+                if (!isGenerationCurrent(generation)) return@post
                 if (expired) handleExpiredTrial(UsbOutputFailureOrigin.TRACK_TRANSITION)
                 else requestPauseForSourceQuality()
             }
+        }
+    }
+
+    private fun selectDirectBoundaryItem(activePlayer: ExoPlayer, periodUid: Any) {
+        val timeline = activePlayer.currentTimeline
+        val target = timeline.getIndexOfPeriod(periodUid)
+        if (target != C.INDEX_UNSET && target != activePlayer.currentPeriodIndex) {
+            activePlayer.seekToDefaultPosition(timeline.getPeriod(target, androidx.media3.common.Timeline.Period()).windowIndex)
         }
     }
 
