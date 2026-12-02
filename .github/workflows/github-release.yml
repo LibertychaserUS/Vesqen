@@ -117,6 +117,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses < <(yes) > /dev/null'
       - name: Install fixed Android build tools
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0"
@@ -210,6 +213,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses < <(yes) > /dev/null'
       - name: Install fixed Android build tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
       - name: Download this run's unsigned candidate
