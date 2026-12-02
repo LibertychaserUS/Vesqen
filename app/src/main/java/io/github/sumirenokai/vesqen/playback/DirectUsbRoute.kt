@@ -527,8 +527,10 @@ internal class AndroidDirectUsbRoute(
             val fallback = device.legacyRecoveryFallback(topology, marker)
             val configuration = device.activeUsbConfiguration(connection, fallback)
             val active = configuration?.let { topology.forConfiguration(it.id) }
-            if (configuration == null || active == null) {
-                return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, unidentified)
+            if (configuration == null || active == null ||
+                (marker.configurationValue != null && marker.configurationValue != configuration.id)
+            ) {
+                return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, DirectUsbFailure.Reason.RECOVERY_RECONNECT.decisionCode())
             }
             val link = AndroidUsbLink(device, connection, configuration, legacyRecoveryFallback = fallback)
             recoveryOwnsConnection = true
