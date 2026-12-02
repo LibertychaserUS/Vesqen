@@ -451,12 +451,12 @@ internal class UsbOutputCoordinator(
                     else UsbOutputFailureOrigin.QUEUE_RESTORE)
                 return
             }
-            // The retained DAC session skips normal output preflight at an item boundary.
-            if (rendererChecksDirectBoundaries && natural) {
+            // A paused selection is checked on Play. Natural transitions are checked by the sink.
+            if (!playbackRequested || (rendererChecksDirectBoundaries && natural)) {
                 publishDirectActiveIfPlaying()
                 return
             }
-            val origin = if (playbackRequested) UsbOutputFailureOrigin.TRACK_TRANSITION else UsbOutputFailureOrigin.QUEUE_RESTORE
+            val origin = UsbOutputFailureOrigin.TRACK_TRANSITION
             if (!strictOutputAllowed()) {
                 handleExpiredTrial(origin)
                 return
@@ -1600,7 +1600,7 @@ internal class UsbOutputCoordinator(
     }
 
     /** Evaluated on the renderer before the first PCM buffer of a newly configured period. */
-    fun directBoundaryAction(config: AudioSink.AudioSinkConfig): (() -> Unit)? {
+    fun directBoundaryAction(config: AudioSink.AudioSinkConfig): DirectBoundaryAction? {
         val periodUid = config.mediaPeriodId?.periodUid ?: return null
         val periodIndex = config.timeline.getIndexOfPeriod(periodUid)
         if (periodIndex == C.INDEX_UNSET) return null
@@ -1611,20 +1611,32 @@ internal class UsbOutputCoordinator(
         if (!expired && (quality == null || !preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false))) return null
         val generation = synchronized(lock) { configurationGeneration }
         val sourceGeneration = directSourceGeneration
-        return {
+        return { allowPlayback ->
             mainHandler.post {
-                val activePlayer = player ?: return@post
-                if (!isGenerationCurrent(generation) || directRoute?.streaming != true) return@post
+                val activePlayer = player
+                if (activePlayer == null || !isGenerationCurrent(generation) || directRoute?.streaming != true) {
+                    allowPlayback()
+                    return@post
+                }
                 val timeline = activePlayer.currentTimeline
                 val target = timeline.getIndexOfPeriod(periodUid)
                 if (target == C.INDEX_UNSET ||
-                    (sourceGeneration != directSourceGeneration && target != activePlayer.currentPeriodIndex)) return@post
-                // On some transitions Media3's public item is still the drained predecessor.
-                // Select the rejected item before rebuilding or publishing the reason.
+                    (sourceGeneration != directSourceGeneration && target != activePlayer.currentPeriodIndex)) {
+                    allowPlayback()
+                    return@post
+                }
+                val currentlyExpired = !strictOutputAllowed()
+                if (!activePlayer.playWhenReady ||
+                    (!currentlyExpired && (quality == null || !preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false)))) {
+                    allowPlayback()
+                    return@post
+                }
+                // Media3 may still expose the drained predecessor. Attribute this decision to
+                // the incoming item, and let a failure during the seek own the stop.
                 selectDirectBoundaryItem(activePlayer, periodUid)
                 if (!isGenerationCurrent(generation)) return@post
-                if (expired) handleExpiredTrial(UsbOutputFailureOrigin.TRACK_TRANSITION)
-                else requestPauseForSourceQuality(UsbOutputFailureOrigin.TRACK_TRANSITION)
+                if (currentlyExpired) handleExpiredTrial(UsbOutputFailureOrigin.TRACK_TRANSITION)
+                else if (!requestPauseForSourceQuality(UsbOutputFailureOrigin.TRACK_TRANSITION)) allowPlayback()
             }
         }
     }
@@ -2117,7 +2129,7 @@ internal class UsbOutputCoordinator(
                 directUsbAvailable = directRoute != null,
                 playbackQuality = when {
                     decisionCode == TRIAL_SYSTEM_OUTPUT -> StrictUsbQuality.TRIAL_SYSTEM
-                    mode == UsbOutputMode.STRICT_BIT_PERFECT && phase != UsbOutputPhase.FAILED -> sourceQuality()
+                    mode == UsbOutputMode.STRICT_BIT_PERFECT && phase == UsbOutputPhase.ACTIVE -> sourceQuality()
                     else -> null
                 },
             )

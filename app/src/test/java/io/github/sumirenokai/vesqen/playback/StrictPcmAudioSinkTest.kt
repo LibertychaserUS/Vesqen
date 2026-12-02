@@ -138,7 +138,7 @@ class StrictPcmAudioSinkTest {
             }),
             beforePeriod = { next ->
                 if (next.mediaPeriodId?.periodUid == "obsolete") {
-                    { appliedObsoleteAction = true }
+                    { _ -> appliedObsoleteAction = true }
                 } else null
             },
         )

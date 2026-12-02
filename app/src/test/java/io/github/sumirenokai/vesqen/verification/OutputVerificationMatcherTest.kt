@@ -2,6 +2,7 @@ package io.github.sumirenokai.vesqen.verification
 
 import io.github.sumirenokai.vesqen.playback.AudioFormatSummary
 import io.github.sumirenokai.vesqen.playback.OutputDeclaration
+import io.github.sumirenokai.vesqen.playback.StrictUsbQuality
 import io.github.sumirenokai.vesqen.playback.UsbHardwareIdentity
 import io.github.sumirenokai.vesqen.playback.UsbOutputFailure
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
@@ -95,6 +96,17 @@ class OutputVerificationMatcherTest {
 
         assertNull(OutputVerificationContext(runtime, direct))
         assertEquals(OutputDeclaration.BIT_PERFECT_ACTIVE, resolveOutputDeclaration(direct, match))
+    }
+
+    @Test
+    fun `a non-strict track with an active official output cannot inherit a verification record`() {
+        val context = requireNotNull(OutputVerificationContext(runtime, status))
+        val match = requireNotNull(OutputVerificationMatcher.match(context, listOf(record)))
+        for (quality in listOf(StrictUsbQuality.LOSSY_SOURCE, StrictUsbQuality.DSD_CONVERTED)) {
+            val changed = status.copy(playbackQuality = quality)
+            assertNull(OutputVerificationContext(runtime, changed))
+            assertEquals(OutputDeclaration.TRACK_NOT_STRICT, resolveOutputDeclaration(changed, match))
+        }
     }
 
     @Test
