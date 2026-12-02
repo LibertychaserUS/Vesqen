@@ -92,6 +92,7 @@ internal class UsbOutputCoordinator(
     private var selectedMixerFormat: PlatformPcmFormat? = null
     private var selectedAudioAttributes: AudioAttributes? = null
     private var configurationGeneration = 0L
+    /** Main looper writes under [lock]. The renderer snapshots this origin under the same lock on failure. */
     private var configurationOrigin = UsbOutputFailureOrigin.SERVICE_START
     private var internalResumeInProgress = false
     private var selectedPlanGeneration = NO_GENERATION
@@ -99,6 +100,7 @@ internal class UsbOutputCoordinator(
     private var currentAudioTrackGeneration = NO_GENERATION
     private var currentAudioOutput: StrictGatedAudioOutput? = null
     private var currentRoutingListener: AudioRouting.OnRoutingChangedListener? = null
+    /** Main looper, including the resumption posted by the renderer after creating an output. */
     private var resumeAfterConfiguration = false
     /** #344: the official path rebuilt the AudioTrack for a Play that only [getAudioOutput] resumes. */
     private var playAwaitsAudioOutput = false
@@ -116,7 +118,7 @@ internal class UsbOutputCoordinator(
     private var directDeviceName: String? = null
     private var directPlan: StreamingPlan? = null
 
-    /** Output identity and delivery are separate: opening or retaining a session alone is not ACTIVE. */
+    /** Main looper. The route posts opened/delivery callbacks here; opening a session alone is not ACTIVE. */
     private var directOutputOpened = false
     @Volatile private var directSourceGeneration = 0L
 
@@ -1475,9 +1477,11 @@ internal class UsbOutputCoordinator(
         if (route.streaming || directPath || !route.recoveryPending) return false
         recoveryInProgress = true
         recoveryTarget = recoveryTarget ?: currentMode()
-        synchronized(lock) { mode = UsbOutputMode.STRICT_BIT_PERFECT }
+        synchronized(lock) {
+            mode = UsbOutputMode.STRICT_BIT_PERFECT
+            configurationOrigin = origin
+        }
         resumeAfterRecovery = resumeAfterRecovery || player?.playWhenReady == true || resumeAfterConfiguration
-        configurationOrigin = origin
         player?.let(::stopForOutputChange)
         publish(phase = UsbOutputPhase.APPLYING, decisionCode = "direct_usb.recovering")
         attemptRecovery(route, mayRequestPermission = true)
@@ -1602,7 +1606,8 @@ internal class UsbOutputCoordinator(
     } catch (_: SecurityException) {
         failClosed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_permission_revoked", expectedGeneration = generation)
         null
-    } catch (_: IllegalStateException) {
+    } catch (_: RuntimeException) {
+        // Publishing FAILED also records a structured strict-output error in the device report.
         failClosed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed", expectedGeneration = generation)
         null
     }

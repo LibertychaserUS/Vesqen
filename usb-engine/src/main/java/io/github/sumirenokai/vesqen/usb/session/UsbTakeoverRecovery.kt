@@ -27,13 +27,14 @@ class UsbTakeoverRecovery(
             // An older marker can recover only an unambiguous function across configurations.
             legacyFunctions.count(marker::matchesAudioFunction) == 1
         }
-        val function = functions.singleOrNull(marker::matchesAudioFunction)
-            ?.takeIf { configurationMatches && attempt(link::isConfigurationActive) }
+        val savedFunction = functions.singleOrNull(marker::matchesAudioFunction)
+            ?.takeIf { configurationMatches }
+        val function = savedFunction?.takeIf { attempt(link::isConfigurationActive) }
         var complete = function != null
         var settingsRestored = marker.volumeBefore == null
         try {
             if (function == null) {
-                val reason = if (marker.configurationValue == null) {
+                val reason = if (marker.configurationValue == null || !configurationMatches || savedFunction != null) {
                     DirectUsbFailure.Reason.RECOVERY_RECONNECT
                 } else {
                     DirectUsbFailure.Reason.USB_TRANSFER_FAILED
