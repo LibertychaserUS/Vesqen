@@ -415,10 +415,11 @@ internal class AndroidDirectUsbRoute(
         override fun onReceive(context: Context, intent: Intent) {
             val request = permissionRequest ?: return
             if (intent.data != request.uri) return
-            val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
-            if (device.identity() != request.device) return
             permissionRequest = null
-            request.reply(intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+            val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            val granted = device?.identity() == request.device &&
+                intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            request.reply(granted)
         }
     }
 

@@ -40,6 +40,27 @@ class DirectUsbPermissionDeliveryTest {
         verifyStaleDenial(switchDevice = true)
     }
 
+    @Test fun `a reply without EXTRA_DEVICE still settles the current request`() {
+        attach("/dev/bus/usb/001/002", 1)
+        val replies = mutableListOf<Boolean>()
+        route.requestPermission(forRecovery = false) { replies += it }
+        val (_, target) = manager.requests.single()
+        target.send(context, 0, Intent().putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(false), replies)
+    }
+
+    @Test fun `a granted reply for a different DAC ends the request as denied`() {
+        attach("/dev/bus/usb/001/002", 1)
+        val replies = mutableListOf<Boolean>()
+        route.requestPermission(forRecovery = false) { replies += it }
+        val (_, target) = manager.requests.single()
+        val different = attach("/dev/bus/usb/001/003", 2)
+
+        deliver(different to target, granted = true)
+        assertEquals(listOf(false), replies)
+    }
+
     private fun verifyStaleDenial(switchDevice: Boolean) {
         val first = attach("/dev/bus/usb/001/002", 1)
         route.requestPermission(forRecovery = false) {}
