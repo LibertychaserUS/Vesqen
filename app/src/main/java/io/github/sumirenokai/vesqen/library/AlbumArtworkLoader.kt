@@ -294,8 +294,16 @@ class AlbumArtworkLoader(context: Context) {
         private val mutableMemoryCacheRevision = MutableStateFlow(0L)
         internal val memoryCacheRevision = mutableMemoryCacheRevision.asStateFlow()
 
+        // Refreshes can retry image loads. Surviving catalog rows keep their artwork revision and hue.
+        internal fun clearForLibraryRefresh() = clearBitmapCaches()
+
         /** Clears only process memory; original artwork remains owned by MediaStore or the file. */
         fun clearMemoryCache() {
+            clearBitmapCaches()
+            mutableMemoryCacheRevision.update { it + 1 }
+        }
+
+        private fun clearBitmapCaches() {
             cacheEpoch.incrementAndGet()
             artworkCache.evictAll()
             unavailableArtworkKeys.evictAll()
@@ -304,7 +312,6 @@ class AlbumArtworkLoader(context: Context) {
             // subsequent generation start an independent request; the epoch prevents the old one
             // from storing an obsolete positive or negative result when it eventually completes.
             inFlightLoads.clear()
-            mutableMemoryCacheRevision.update { it + 1 }
         }
     }
 }

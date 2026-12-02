@@ -56,10 +56,10 @@ internal fun rememberAlbumBackground(
             return@LaunchedEffect
         }
         hue = coverHueCache.get(key) ?: withContext(Dispatchers.IO) {
-            CoverHue(AlbumArtworkLoader(context).load(track, TINT_SAMPLE_PX * 2)?.let { cover ->
-                cover.samplePixels()?.let(::dominantAlbumHue)
-            })
-        }.also { coverHueCache.put(key, it) }
+            AlbumArtworkLoader(context).load(track, TINT_SAMPLE_PX * 2)?.let { cover ->
+                CoverHue(cover.samplePixels()?.let(::dominantAlbumHue))
+            }
+        }?.also { coverHueCache.put(key, it) }
     }
     val background by animateColorAsState(
         targetValue = albumBackground(hue?.hue, dark),
