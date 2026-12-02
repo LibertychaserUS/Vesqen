@@ -1139,6 +1139,19 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `an ended queue releases the DAC by the pause deadline`() {
+        reachDirectActive()
+        player.clearMediaItems()
+        idle()
+        assertEquals(Player.STATE_ENDED, player.playbackState)
+        assertTrue(player.playWhenReady)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(29))
+        assertFalse("release" in direct.calls)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertEquals(1, direct.calls.count { it == "release" })
+    }
+
+    @Test
     fun `stop with play intent uses the thirty second DAC release deadline`() {
         reachDirectActive()
         player.stop()

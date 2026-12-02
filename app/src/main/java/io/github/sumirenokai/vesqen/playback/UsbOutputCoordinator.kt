@@ -639,7 +639,7 @@ internal class UsbOutputCoordinator(
             if (player?.playWhenReady == true) pauseReleaseMonitor?.setPaused(false)
             return
         }
-        if (playbackState == Player.STATE_IDLE) retainStoppedDeviceUntilPauseDeadline()
+        retainStoppedDeviceUntilPauseDeadline()
         if (interrupted) cancelInterruptedPlayback()
         suspendActiveOfficialOutput()
         if (directOutputOpened) {
