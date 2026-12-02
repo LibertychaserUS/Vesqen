@@ -11,12 +11,15 @@ import org.robolectric.annotation.Config
 class AlbumArtworkCacheLifecycleTest {
     @Test
     fun `ordinary scans preserve cover tints while access changes invalidate them`() {
-        val before = AlbumArtworkLoader.memoryCacheRevision.value
+        val tintRevision = AlbumArtworkLoader.tintCacheRevision.value
+        val imageRevision = AlbumArtworkLoader.imageCacheRevision.value
 
         AlbumArtworkLoader.clearForLibraryRefresh()
-        assertEquals(before, AlbumArtworkLoader.memoryCacheRevision.value)
+        assertEquals(tintRevision, AlbumArtworkLoader.tintCacheRevision.value)
+        assertEquals(imageRevision + 1, AlbumArtworkLoader.imageCacheRevision.value)
 
         AlbumArtworkLoader.clearMemoryCache()
-        assertEquals(before + 1, AlbumArtworkLoader.memoryCacheRevision.value)
+        assertEquals(tintRevision + 1, AlbumArtworkLoader.tintCacheRevision.value)
+        assertEquals(imageRevision + 2, AlbumArtworkLoader.imageCacheRevision.value)
     }
 }

@@ -14,7 +14,6 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -74,7 +73,7 @@ class AlbumArtworkLoader(context: Context) {
      * recomposition during the same MediaStore scan.
      */
     private fun loadCachedArtwork(key: String, loader: () -> Bitmap?): Bitmap? {
-        val requestEpoch = cacheEpoch.get()
+        val requestEpoch = cacheEpoch.value
         artworkCache.get(key)?.let { return it }
         if (unavailableArtworkKeys.get(key) != null) return null
 
@@ -84,7 +83,7 @@ class AlbumArtworkLoader(context: Context) {
                 // A rescan or permission revoke can happen while the provider/decode request is
                 // running. That older result may still serve its original caller, but it must not
                 // repopulate the new cache generation after the UI has discarded its source.
-                if (cacheEpoch.get() == requestEpoch) {
+                if (cacheEpoch.value == requestEpoch) {
                     if (artwork == null) {
                         unavailableArtworkKeys.put(key, true)
                     } else {
@@ -290,9 +289,10 @@ class AlbumArtworkLoader(context: Context) {
         private val unavailableArtworkKeys = LruCache<String, Boolean>(256)
         private val inFlightLoads = ConcurrentHashMap<String, FutureTask<Bitmap?>>()
         private val blockedLegacyAlbumVolumes = ConcurrentHashMap.newKeySet<String>()
-        private val cacheEpoch = AtomicLong()
-        private val mutableMemoryCacheRevision = MutableStateFlow(0L)
-        internal val memoryCacheRevision = mutableMemoryCacheRevision.asStateFlow()
+        private val cacheEpoch = MutableStateFlow(0L)
+        internal val imageCacheRevision = cacheEpoch.asStateFlow()
+        private val mutableTintCacheRevision = MutableStateFlow(0L)
+        internal val tintCacheRevision = mutableTintCacheRevision.asStateFlow()
 
         // Refreshes can retry image loads. Surviving catalog rows keep their artwork revision and hue.
         internal fun clearForLibraryRefresh() = clearBitmapCaches()
@@ -300,11 +300,11 @@ class AlbumArtworkLoader(context: Context) {
         /** Clears only process memory; original artwork remains owned by MediaStore or the file. */
         fun clearMemoryCache() {
             clearBitmapCaches()
-            mutableMemoryCacheRevision.update { it + 1 }
+            mutableTintCacheRevision.update { it + 1 }
         }
 
         private fun clearBitmapCaches() {
-            cacheEpoch.incrementAndGet()
+            cacheEpoch.update { it + 1 }
             artworkCache.evictAll()
             unavailableArtworkKeys.evictAll()
             blockedLegacyAlbumVolumes.clear()

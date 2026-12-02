@@ -47,10 +47,11 @@ internal fun rememberAlbumBackground(
     motionPolicy: VesqenMotionPolicy,
 ): Color {
     val context = LocalContext.current.applicationContext
-    val artworkCacheRevision by AlbumArtworkLoader.memoryCacheRevision.collectAsState()
-    val key = track?.let { it.tintKey() to artworkCacheRevision }
+    val tintCacheRevision by AlbumArtworkLoader.tintCacheRevision.collectAsState()
+    val imageCacheRevision by AlbumArtworkLoader.imageCacheRevision.collectAsState()
+    val key = track?.let { it.tintKey() to tintCacheRevision }
     var hue by remember { mutableStateOf(key?.let(coverHueCache::get)) }
-    LaunchedEffect(key) {
+    LaunchedEffect(key, imageCacheRevision) {
         if (track == null || key == null) {
             hue = CoverHue(null)
             return@LaunchedEffect
