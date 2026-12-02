@@ -47,8 +47,9 @@ data class VesqenMotionPolicy(
 }
 
 /**
- * Android's animator switch is the dependable baseline available to this API-26 app. When it is
- * disabled, navigation falls back to the short crossfade defined by the product system.
+ * Follow the window recomposer's animator scale so this policy agrees with other Compose
+ * animations in the same window. A scope without a scale falls back to Android's animator
+ * switch. A zero scale selects the product's reduced-motion timings.
  */
 @Composable
 fun rememberVesqenMotionPolicy(): VesqenMotionPolicy {
