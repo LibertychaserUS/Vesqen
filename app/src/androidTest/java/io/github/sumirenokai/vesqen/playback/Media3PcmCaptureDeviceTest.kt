@@ -361,9 +361,9 @@ internal class Media3PcmCaptureDeviceTest(private val guard: PcmGuard) {
         }
     }
 
-    /** Strict output does not trim, so it must not accept a source that needs trimming. */
+    /** Encoder priming is discarded as whole frames before writing to the direct output. */
     @Test
-    fun rejectsEncoderDelay() {
+    fun trimsEncoderDelay() {
         assumeTrue("Applies to strict output only", guard == PcmGuard.STRICT_SINK)
         val format = Format.Builder()
             .setSampleMimeType(MimeTypes.AUDIO_RAW)
@@ -373,8 +373,11 @@ internal class Media3PcmCaptureDeviceTest(private val guard: PcmGuard) {
             .setEncoderDelay(100)
             .build()
         val provider = CapturingAudioOutputProvider(context, CaptureOptions(answersFormats = true))
-        val rejected = runCatching { StrictPcmAudioSink(provider).configure(AudioSink.AudioSinkConfig.Builder(format).build()) }
-        assertTrue("Strict output must reject what it does not trim", rejected.exceptionOrNull() is AudioSink.ConfigurationException)
+        val sink = StrictPcmAudioSink(provider)
+        sink.configure(AudioSink.AudioSinkConfig.Builder(format).build())
+        val pcm = ByteBuffer.allocate(101 * 2 * PcmFixture.CHANNELS)
+        assertTrue(sink.handleBuffer(pcm, 0, 1))
+        assertEquals(1L, provider.outputs.single().capturedFrames)
     }
 
     /** The output decides what a volume means: the official path fails closed, D11 ignores it. */

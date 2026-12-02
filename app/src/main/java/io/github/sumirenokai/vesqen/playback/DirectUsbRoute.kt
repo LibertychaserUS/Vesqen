@@ -792,9 +792,13 @@ internal class AndroidDirectUsbRoute(
                             openPlannedOutput = next::openOutput,
                             planForSource = { source -> target.planForSource(source, next) },
                             source = { configuringSource },
-                            onFailure = { failure ->
+                            onFormatRefused = { failure ->
                                 val details = configuringSource?.toDirectDetails()?.withOffer(target.function, next.clockRates)
-                                if (configuringGeneration == outputGeneration) listener?.onFailed(failure, details, configuringPeriodUid)
+                                val period = configuringPeriodUid
+                                val generation = configuringGeneration
+                                StrictUsbFormatRefusal {
+                                    if (session === next && generation == outputGeneration) listener?.onFailed(failure, details, period)
+                                }
                             },
                             listenerFactory = { continuing ->
                                 val uid = configuringPeriodUid

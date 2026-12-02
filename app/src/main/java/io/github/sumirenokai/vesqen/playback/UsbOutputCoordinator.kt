@@ -31,10 +31,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutput
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutput
+import io.github.sumirenokai.vesqen.library.DSD_CODEC_LABEL
+import io.github.sumirenokai.vesqen.library.codecIsLossless
 import io.github.sumirenokai.vesqen.telemetry.TelemetryMediaItemExtras
 import io.github.sumirenokai.vesqen.telemetry.TelemetrySourceFacts
 import io.github.sumirenokai.vesqen.usb.plan.StreamingPlan
@@ -62,6 +65,9 @@ internal class UsbOutputCoordinator(
      * device. Null when the build leaves it off (`vesqen.directUsb`).
      */
     private val directRoute: DirectUsbRoute? = null,
+    private val dsdConversion: () -> DsdConversion = { DsdConversion() },
+    private val rendererChecksDirectBoundaries: Boolean = false,
+    private val onNonStrictPlayback: (StrictUsbQuality) -> Unit = {},
     private val onDuckIgnored: () -> Unit = {},
     private val onPlayerStopping: (forOutputReturn: Boolean) -> Unit = {},
 ) : ForwardingAudioOutputProvider(
@@ -86,6 +92,8 @@ internal class UsbOutputCoordinator(
     @Volatile private var playerVolume = 1f
     private var rebuildingDirectPlayer = false
     private var player: ExoPlayer? = null
+    private var trialUsingSystemOutput = false
+    private var reportedQuality: StrictUsbQuality? = null
     private var mode = preferences.getString(MODE_KEY, null)?.let { stored ->
         UsbOutputMode.entries.firstOrNull { it.name == stored }
     } ?: UsbOutputMode.SYSTEM
@@ -283,7 +291,18 @@ internal class UsbOutputCoordinator(
                         if (periodUid != null && player.currentTimeline.getIndexOfPeriod(periodUid) == C.INDEX_UNSET) return@post
                         if (output != null && directSources.none { it.token === output }) return@post
                         val (reason, code) = failure.toStrictFailure()
-                        failClosed(reason, code, expectedGeneration = generation, directDetails = details, selectedDirectFailure = true)
+                        val configuredOrigin = synchronized(lock) { configurationOrigin }
+                        val isRuntimeFailure = output != null || (directOutputOpened && player.playWhenReady)
+                        val refusedPeriod = periodUid?.takeIf { output == null && reason == UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED }
+                        val origin = when {
+                            refusedPeriod != null -> UsbOutputFailureOrigin.TRACK_TRANSITION
+                            reason == UsbOutputFailure.DEVICE_DISCONNECTED || (isRuntimeFailure && configuredOrigin.isColdConfiguration()) ->
+                                UsbOutputFailureOrigin.ROUTE_CHANGE
+                            else -> configuredOrigin
+                        }
+                        if (refusedPeriod != null) selectDirectBoundaryItem(player, refusedPeriod)
+                        failClosed(reason, code, expectedGeneration = generation, origin = origin,
+                            directDetails = details, selectedDirectFailure = true)
                     }
                 }
             }
@@ -315,7 +334,8 @@ internal class UsbOutputCoordinator(
         }
         if (closed) return
         val previous = synchronized(lock) {
-            val previous = mode
+            val previous = effectiveModeLocked()
+            trialUsingSystemOutput = false
             // Close the renderer gate before publishing SYSTEM, even for a synchronous mixer return.
             if (requestedMode == UsbOutputMode.SYSTEM && previous != requestedMode && handoff == Handoff.NONE) {
                 handoff = Handoff.BLOCKED
@@ -393,6 +413,7 @@ internal class UsbOutputCoordinator(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         directSourceGeneration++
+        reportedQuality = null
         val timeline = player?.currentTimeline
         val currentPeriod = if (timeline == null || timeline.isEmpty) null else timeline.getUidOfPeriod(checkNotNull(player).currentPeriodIndex)
         val natural = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
@@ -430,17 +451,17 @@ internal class UsbOutputCoordinator(
                     else UsbOutputFailureOrigin.QUEUE_RESTORE)
                 return
             }
-            // #291: reconfiguration holds the only entitlement check (#119), and a retained session skips
-            // it. The song that was playing has finished; the next one may not start.
-            if (!strictOutputAllowed()) {
-                failClosed(
-                    UsbOutputFailure.TRIAL_ENDED,
-                    "strict_usb.trial_ended",
-                    origin = if (playbackRequested) UsbOutputFailureOrigin.TRACK_TRANSITION else UsbOutputFailureOrigin.QUEUE_RESTORE,
-                )
+            // The retained DAC session skips normal output preflight at an item boundary.
+            if (rendererChecksDirectBoundaries && natural) {
+                publishDirectActiveIfPlaying()
                 return
             }
-            publishDirectActiveIfPlaying()
+            val origin = if (playbackRequested) UsbOutputFailureOrigin.TRACK_TRANSITION else UsbOutputFailureOrigin.QUEUE_RESTORE
+            if (!strictOutputAllowed()) {
+                handleExpiredTrial(origin)
+                return
+            }
+            if (!requestPauseForSourceQuality(origin)) publishDirectActiveIfPlaying()
             return
         }
         if (currentMode() == UsbOutputMode.STRICT_BIT_PERFECT) {
@@ -520,9 +541,10 @@ internal class UsbOutputCoordinator(
         }
         if (currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
         if (!strictOutputAllowed()) {
-            failClosed(UsbOutputFailure.TRIAL_ENDED, "strict_usb.trial_ended", origin = UsbOutputFailureOrigin.USER_PLAYBACK)
+            handleExpiredTrial(UsbOutputFailureOrigin.USER_PLAYBACK)
             return
         }
+        if (requestPauseForSourceQuality(UsbOutputFailureOrigin.USER_PLAYBACK)) return
         if (directRoute?.streaming == true &&
             stateRepository.snapshot().phase == UsbOutputPhase.APPLYING
         ) {
@@ -767,10 +789,15 @@ internal class UsbOutputCoordinator(
         updateSource(activePlayer.currentMediaItem)
         // Checked whenever strict output is prepared, never mid-track: a song that is already
         // playing finishes, and the next attempt stops like any other strict failure (#119).
+        val playbackRequested = activePlayer.playWhenReady || synchronized(lock) { resumeAfterConfiguration }
+        val origin = synchronized(lock) { configurationOrigin }.let {
+            if (playbackRequested && it.isColdConfiguration()) UsbOutputFailureOrigin.TRACK_TRANSITION else it
+        }
         if (!strictOutputAllowed()) {
-            failClosed(UsbOutputFailure.TRIAL_ENDED, "strict_usb.trial_ended", expectedGeneration = generation)
+            handleExpiredTrial(origin)
             return
         }
+        if (playbackRequested && requestPauseForSourceQuality(origin)) return
         enforceNeutralProcessing(activePlayer)
         val route = directRoute
         if (route == null) {
@@ -916,7 +943,7 @@ internal class UsbOutputCoordinator(
     override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig): AudioOutput {
         val request = outputConfig.toPlatformFormat()
         val audioAttributes = outputConfig.audioAttributes.getPlatformAudioAttributes()
-        val outputMode = synchronized(lock) { mode.takeIf { handoff == Handoff.NONE && !closed } }
+        val outputMode = synchronized(lock) { effectiveModeLocked().takeIf { handoff == Handoff.NONE && !closed } }
         if (outputMode == null) return pendingStrictOutput(outputConfig)
         if (outputMode == UsbOutputMode.SYSTEM) {
             return super.getAudioOutput(outputConfig)
@@ -1563,6 +1590,79 @@ internal class UsbOutputCoordinator(
         }
     }
 
+    private fun sourceQuality(facts: TelemetrySourceFacts? = sourceFacts): StrictUsbQuality? {
+        if (facts == null) return null
+        return when {
+            facts.codecLabel == DSD_CODEC_LABEL -> StrictUsbQuality.DSD_CONVERTED
+            codecIsLossless(facts.codecMime) == false -> StrictUsbQuality.LOSSY_SOURCE
+            else -> null
+        }
+    }
+
+    /** Evaluated on the renderer before the first PCM buffer of a newly configured period. */
+    fun directBoundaryAction(config: AudioSink.AudioSinkConfig): (() -> Unit)? {
+        val periodUid = config.mediaPeriodId?.periodUid ?: return null
+        val periodIndex = config.timeline.getIndexOfPeriod(periodUid)
+        if (periodIndex == C.INDEX_UNSET) return null
+        val window = config.timeline.getPeriod(periodIndex, androidx.media3.common.Timeline.Period()).windowIndex
+        val item = config.timeline.getWindow(window, androidx.media3.common.Timeline.Window()).mediaItem
+        val expired = !strictOutputAllowed()
+        val quality = sourceQuality(TelemetryMediaItemExtras.read(item.mediaMetadata.extras))
+        if (!expired && (quality == null || !preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false))) return null
+        val generation = synchronized(lock) { configurationGeneration }
+        val sourceGeneration = directSourceGeneration
+        return {
+            mainHandler.post {
+                val activePlayer = player ?: return@post
+                if (!isGenerationCurrent(generation) || directRoute?.streaming != true) return@post
+                val timeline = activePlayer.currentTimeline
+                val target = timeline.getIndexOfPeriod(periodUid)
+                if (target == C.INDEX_UNSET ||
+                    (sourceGeneration != directSourceGeneration && target != activePlayer.currentPeriodIndex)) return@post
+                // On some transitions Media3's public item is still the drained predecessor.
+                // Select the rejected item before rebuilding or publishing the reason.
+                selectDirectBoundaryItem(activePlayer, periodUid)
+                if (!isGenerationCurrent(generation)) return@post
+                if (expired) handleExpiredTrial(UsbOutputFailureOrigin.TRACK_TRANSITION)
+                else requestPauseForSourceQuality(UsbOutputFailureOrigin.TRACK_TRANSITION)
+            }
+        }
+    }
+
+    private fun selectDirectBoundaryItem(activePlayer: ExoPlayer, periodUid: Any) {
+        val timeline = activePlayer.currentTimeline
+        val target = timeline.getIndexOfPeriod(periodUid)
+        if (target != C.INDEX_UNSET && target != activePlayer.currentPeriodIndex) {
+            activePlayer.seekToDefaultPosition(timeline.getPeriod(target, androidx.media3.common.Timeline.Period()).windowIndex)
+        }
+    }
+
+    private fun UsbOutputFailureOrigin.isColdConfiguration(): Boolean =
+        this == UsbOutputFailureOrigin.SERVICE_START || this == UsbOutputFailureOrigin.QUEUE_RESTORE
+
+    private fun requestPauseForSourceQuality(origin: UsbOutputFailureOrigin): Boolean {
+        val quality = sourceQuality() ?: return false
+        if (!preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false)) return false
+        failClosed(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, quality.pauseCode, origin = origin)
+        return true
+    }
+
+    private fun handleExpiredTrial(origin: UsbOutputFailureOrigin) {
+        if (preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false)) {
+            failClosed(UsbOutputFailure.TRIAL_ENDED, "strict_usb.trial_ended", origin = origin)
+            return
+        }
+        synchronized(lock) {
+            if (trialUsingSystemOutput) return
+            trialUsingSystemOutput = true
+            handoff = Handoff.BLOCKED
+            ++configurationGeneration
+            queuedReconfigureGeneration = null
+        }
+        communicationMonitor?.setEnabled(false)
+        restoreSystemOutput(rebuild = true)
+    }
+
     private fun restoreSystemOutput(rebuild: Boolean) {
         returnedAfterPause = false
         val activePlayer = player
@@ -1719,7 +1819,7 @@ internal class UsbOutputCoordinator(
         // The file's own layer of D10 needs no DAC, so a lossy or 32-bit file is named before takeover.
         // A missing fact still goes the old way: the format gate checks it once Media3 configures.
         val facts = sourceFacts
-        DirectUsbFormatGate.sourceRefusal(facts)?.takeUnless { it.reason == DirectUsbFailure.Reason.SOURCE_FORMAT_UNKNOWN }?.let { refusal ->
+        DirectUsbFormatGate.sourceRefusal(facts)?.let { refusal ->
             val (reason, code) = refusal.toStrictFailure()
             failClosed(reason, code, expectedGeneration = generation, directDetails = facts?.toDirectDetails())
             return
@@ -1975,7 +2075,11 @@ internal class UsbOutputCoordinator(
     private fun publishSystem(volumeRestoreFailed: Boolean = false) {
         publish(
             phase = UsbOutputPhase.SYSTEM,
-            decisionCode = if (volumeRestoreFailed) SYSTEM_USB_VOLUME_NOT_RESTORED else SYSTEM_AUDIO_ROUTE,
+            decisionCode = when {
+                volumeRestoreFailed -> SYSTEM_USB_VOLUME_NOT_RESTORED
+                synchronized(lock) { trialUsingSystemOutput } -> TRIAL_SYSTEM_OUTPUT
+                else -> SYSTEM_AUDIO_ROUTE
+            },
             deviceName = if (volumeRestoreFailed) synchronized(lock) { directDeviceName } else null,
         )
     }
@@ -2011,12 +2115,25 @@ internal class UsbOutputCoordinator(
                 failureOrigin = failureOrigin,
                 directDetails = directDetails,
                 directUsbAvailable = directRoute != null,
+                playbackQuality = when {
+                    decisionCode == TRIAL_SYSTEM_OUTPUT -> StrictUsbQuality.TRIAL_SYSTEM
+                    mode == UsbOutputMode.STRICT_BIT_PERFECT && phase != UsbOutputPhase.FAILED -> sourceQuality()
+                    else -> null
+                },
             )
         }
         stateRepository.publish(status)
+        val quality = status.playbackQuality
+        if (quality != null && quality != reportedQuality && phase in setOf(UsbOutputPhase.SYSTEM, UsbOutputPhase.ACTIVE)) {
+            reportedQuality = quality
+            onNonStrictPlayback(quality)
+        }
     }
 
-    private fun currentMode(): UsbOutputMode = synchronized(lock) { mode }
+    private fun effectiveModeLocked(): UsbOutputMode =
+        if (trialUsingSystemOutput) UsbOutputMode.SYSTEM else mode
+
+    private fun currentMode(): UsbOutputMode = synchronized(lock) { effectiveModeLocked() }
 
     private fun isCurrentHandoff(generation: Long, expected: Handoff): Boolean = synchronized(lock) {
         !closed && handoff == expected && configurationGeneration == generation
@@ -2027,7 +2144,7 @@ internal class UsbOutputCoordinator(
     }
 
     private fun isGenerationCurrentLocked(generation: Long): Boolean =
-        !closed && mode == UsbOutputMode.STRICT_BIT_PERFECT && configurationGeneration == generation
+        !closed && effectiveModeLocked() == UsbOutputMode.STRICT_BIT_PERFECT && configurationGeneration == generation
 
     private fun isPlanCurrent(plan: StrictOutputPlan): Boolean = synchronized(lock) {
         isPlanCurrentLocked(plan)
@@ -2119,9 +2236,12 @@ internal class UsbOutputCoordinator(
 
     private fun TelemetrySourceFacts.toSourcePcmFormat(): SourcePcmFormat? {
         val rate = sampleRateHz ?: return null
-        val bits = bitDepth ?: return null
         val channels = channelCount ?: return null
-        return SourcePcmFormat(rate, bits, channels)
+        if (codecLabel == DSD_CODEC_LABEL) {
+            return SourcePcmFormat(dsdOutputRate(rate, dsdConversion().rateMode), 24, channels)
+        }
+        val knownBits = bitDepth ?: 0
+        return SourcePcmFormat(rate, knownBits, channels)
     }
 
     private fun AudioOutputProvider.OutputConfig.toPlatformFormat() = PlatformPcmFormat(
@@ -2134,7 +2254,7 @@ internal class UsbOutputCoordinator(
     private fun SourcePcmFormat.toSummary() = AudioFormatSummary(
         sampleRateHz = sampleRateHz,
         channelCount = channelCount,
-        encoding = "$bitDepth-bit source",
+        encoding = if (bitDepth == 0) "PCM" else "$bitDepth-bit source",
     )
 
     private fun PlatformPcmFormat.toSummary() = AudioFormatSummary(
@@ -2166,7 +2286,7 @@ internal class UsbOutputCoordinator(
     }.getOrNull()
 
     internal companion object {
-        const val PREFERENCES_NAME = "usb_output_preferences"
+        const val PREFERENCES_NAME = USB_OUTPUT_PREFERENCES_NAME
         const val MODE_KEY = "mode"
         const val NO_GENERATION = -1L
         const val ROUTE_VERIFICATION_TIMEOUT_MS = 3_000L

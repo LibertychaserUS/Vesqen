@@ -80,7 +80,7 @@ internal fun outputStatusVisualSpec(declaration: OutputDeclaration): OutputStatu
         OutputStatusVisualSpec(OutputStatusTreatment.SIGNAL_FILL, OutputStatusCue.ACTIVITY)
     OutputDeclaration.BIT_PERFECT_VERIFIED ->
         OutputStatusVisualSpec(OutputStatusTreatment.SIGNAL_OUTLINE, OutputStatusCue.VERIFIED)
-    OutputDeclaration.BIT_PERFECT_FAILED ->
+    OutputDeclaration.BIT_PERFECT_FAILED, OutputDeclaration.TRACK_NOT_STRICT ->
         OutputStatusVisualSpec(OutputStatusTreatment.WARNING, OutputStatusCue.FAILURE)
 }
 
@@ -97,6 +97,7 @@ internal fun outputDeclarationLabelResource(declaration: OutputDeclaration): Int
     OutputDeclaration.BIT_PERFECT_ACTIVE -> R.string.bit_perfect_active
     OutputDeclaration.BIT_PERFECT_VERIFIED -> R.string.bit_perfect_verified
     OutputDeclaration.BIT_PERFECT_FAILED -> R.string.bit_perfect_failed
+    OutputDeclaration.TRACK_NOT_STRICT -> R.string.usb_track_not_strict
 }
 
 @Composable

@@ -133,6 +133,8 @@ internal class UsbOutputStrategyResolver {
     private fun PlatformPcmFormat.isCompatibleWith(source: SourcePcmFormat): Boolean {
         if (sampleRateHz != source.sampleRateHz || channelCount != source.channelCount) return false
         return when (source.bitDepth) {
+            // The library may lack bit depth. Check the actual integer request when Media3 opens it.
+            0 -> encoding in setOf(PLATFORM_PCM_16_BIT, PLATFORM_PCM_24_BIT_PACKED, PLATFORM_PCM_32_BIT, PLATFORM_PCM_FLOAT)
             16 -> encoding == PLATFORM_PCM_16_BIT
             // Media3's high-resolution public path requests float PCM. Float preserves all 24-bit
             // integer samples exactly, while a 32-bit integer source would lose low-order bits.
@@ -146,7 +148,7 @@ internal class UsbOutputStrategyResolver {
         UsbOutputDecision.Rejected(failure, code)
 
     private companion object {
-        val SUPPORTED_SOURCE_DEPTHS = setOf(16, 24, 32)
+        val SUPPORTED_SOURCE_DEPTHS = setOf(0, 16, 24, 32)
         const val PLATFORM_PCM_16_BIT = 2
         const val PLATFORM_PCM_FLOAT = 4
         const val PLATFORM_PCM_24_BIT_PACKED = 21

@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -51,19 +52,45 @@ class StrictPcmAudioSinkTest {
         }
     } as AudioOutputProvider
 
-    private fun output(onWrite: () -> Boolean) = Proxy.newProxyInstance(
+    private fun output(positionUs: () -> Long = { 0L }, onWrite: () -> Boolean) = Proxy.newProxyInstance(
         AudioOutput::class.java.classLoader,
         arrayOf(AudioOutput::class.java),
     ) { _, method, _ ->
         when (method.name) {
             "write" -> onWrite()
-            "getPositionUs", "getBufferSizeInFrames" -> 0L
+            "getPositionUs" -> positionUs()
+            "getBufferSizeInFrames" -> 0L
             "isStalled", "isOffloadedPlayback" -> false
+            "canReuseAudioOutput" -> true
             else -> null
         }
     } as AudioOutput
 
     private fun pcm() = ByteBuffer.allocate(4)
+
+    @Test
+    fun `trimmed gapless frames do not shift the next item's position`() {
+        val consuming = Proxy.newProxyInstance(AudioOutput::class.java.classLoader, arrayOf(AudioOutput::class.java)) { _, m, a ->
+            when (m.name) {
+                "write" -> { (a!![0] as ByteBuffer).let { it.position(it.limit()) }; true }
+                "getPositionUs" -> 10_000_000L
+                "getBufferSizeInFrames" -> 0L
+                "isStalled", "isOffloadedPlayback" -> false
+                "canReuseAudioOutput" -> true
+                else -> null
+            }
+        } as AudioOutput
+        val sink = StrictPcmAudioSink(provider(onOutput = { consuming }))
+        fun block() = ByteBuffer.allocateDirect(4_800 * 4)
+        sink.configure(AudioSink.AudioSinkConfig.Builder(format.buildUpon().setEncoderDelay(2_400).setEncoderPadding(2_400).build()).build())
+        assertTrue(sink.handleBuffer(block(), 0, 1))
+        assertTrue(sink.handleBuffer(block(), 100_000, 1))
+        assertTrue(sink.handleBuffer(block(), 200_000, 1))
+        sink.configure(AudioSink.AudioSinkConfig.Builder(format).build())
+        sink.handleDiscontinuity()
+        assertTrue(sink.handleBuffer(block(), 200_000, 1))
+        assertEquals(300_000L, sink.getCurrentPositionUs(false))
+    }
 
     @Test
     fun `a format the provider refuses is a configuration error`() {
@@ -72,6 +99,60 @@ class StrictPcmAudioSinkTest {
         val thrown = assertThrows(AudioSink.ConfigurationException::class.java) { sink.configure(config()) }
         assertSame(cause, thrown.cause)
         assertEquals(format, thrown.format)
+    }
+
+    @Test
+    fun `a refused next configuration waits for the previous track tail`() {
+        var positionUs = 0L
+        var refuse = false
+        val previous = pcm()
+        val sink = StrictPcmAudioSink(provider(
+            onConfigure = { if (refuse) throw AudioOutputProvider.ConfigurationException("incompatible next output") else outputConfig },
+            onOutput = { output(positionUs = { positionUs }) { previous.position(previous.limit()); true } },
+        ))
+        sink.configure(config())
+        sink.handleBuffer(previous, 0, 1)
+        refuse = true
+        sink.configure(config())
+        val upcoming = pcm()
+        assertFalse(sink.handleBuffer(upcoming, 21, 1))
+        assertEquals(0, upcoming.position())
+        positionUs = 21L
+        val thrown = assertThrows(AudioSink.WriteException::class.java) { sink.handleBuffer(upcoming, 21, 1) }
+        assertEquals(format, thrown.format)
+    }
+
+    @Test
+    fun `replacing a period during drain discards its obsolete pause action`() {
+        var opened = 0
+        var appliedObsoleteAction = false
+        var positionUs = 0L
+        var input = pcm()
+        fun forPeriod(uid: String) = config {
+            setMediaPeriodId(androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(uid))
+        }
+        val sink = StrictPcmAudioSink(
+            provider(onOutput = {
+                opened++
+                output(positionUs = { positionUs }) { input.position(input.limit()); true }
+            }),
+            beforePeriod = { next ->
+                if (next.mediaPeriodId?.periodUid == "obsolete") {
+                    { appliedObsoleteAction = true }
+                } else null
+            },
+        )
+        sink.configure(forPeriod("playing"))
+        assertTrue(sink.handleBuffer(input, 0, 1))
+        sink.configure(forPeriod("obsolete"))
+        assertFalse(sink.handleBuffer(pcm(), 21, 1))
+
+        sink.configure(forPeriod("replacement"))
+        positionUs = 21
+        input = pcm()
+        assertTrue(sink.handleBuffer(input, 21, 1))
+        assertFalse(appliedObsoleteAction)
+        assertEquals(2, opened)
     }
 
     @Test

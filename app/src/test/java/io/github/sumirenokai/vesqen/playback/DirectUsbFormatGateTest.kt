@@ -9,7 +9,6 @@ import io.github.sumirenokai.vesqen.telemetry.TelemetrySourceFacts
 import io.github.sumirenokai.vesqen.usb.plan.StreamingPlan
 import io.github.sumirenokai.vesqen.usb.session.DirectUsbFailure.Reason
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** D10's format layers for the own USB output, against the architecture's table in "格式与承诺". */
@@ -44,6 +43,26 @@ class DirectUsbFormatGateTest {
             .build()
 
     private fun reason(decision: DirectUsbFormatGate.Decision) = (decision as DirectUsbFormatGate.Decision.Rejected).failure.reason
+
+    @Test
+    fun `lossy source without depth uses actual decoded precision and permits gapless metadata`() {
+        val mp3 = source(mime = MimeTypes.AUDIO_MPEG, bits = null)
+        assertEquals(DirectUsbFormatGate.Decision.Accepted(16),
+            DirectUsbFormatGate.check(mp3, decoded(C.ENCODING_PCM_16BIT, delay = 529, padding = 171), plan(16)))
+    }
+
+    @Test
+    fun `unknown depth uses integer decoder output`() {
+        assertEquals(DirectUsbFormatGate.Decision.Accepted(24),
+            DirectUsbFormatGate.check(source(bits = null), decoded(C.ENCODING_PCM_24BIT), plan(24)))
+    }
+
+    @Test
+    fun `DSD is planned using converted PCM rather than its one bit source`() {
+        val facts = TelemetrySourceFacts(codecLabel = DSD_CODEC_LABEL, bitDepth = 1, sampleRateHz = 2_822_400, channelCount = 2)
+        assertEquals(DirectUsbFormatGate.Decision.Accepted(24),
+            DirectUsbFormatGate.check(facts, decoded(C.ENCODING_PCM_24BIT, rate = 88_200), plan(24, rate = 88_200)))
+    }
 
     @Test
     fun `a 16-bit source plays decoded as int16 or float`() {
@@ -91,35 +110,8 @@ class DirectUsbFormatGateTest {
     }
 
     @Test
-    fun `missing facts are unknown and say which`() {
-        val decision = DirectUsbFormatGate.check(source(bits = null), decoded(), plan(16)) as DirectUsbFormatGate.Decision.Rejected
-        assertEquals(Reason.SOURCE_FORMAT_UNKNOWN, decision.failure.reason)
-        assertTrue(decision.failure.detail, decision.failure.detail.contains("bit depth"))
-        assertEquals(Reason.SOURCE_FORMAT_UNKNOWN, reason(DirectUsbFormatGate.check(null, decoded(), plan(16))))
-    }
-
-    @Test
-    fun `lossy and unknown codecs do not play`() {
-        listOf(MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_AAC, MimeTypes.AUDIO_OPUS, "audio/x-made-up").forEach { mime ->
-            assertEquals(mime, Reason.SOURCE_NOT_LOSSLESS, reason(DirectUsbFormatGate.check(source(mime = mime), decoded(), plan(16))))
-        }
-    }
-
-    /** #249: a DSD file is named as such, not as a codec the own output does not take. */
-    @Test
-    fun `a DSD file is refused as DSD`() {
-        val dsd = TelemetrySourceFacts(codecMime = "audio/x-dsf", codecLabel = DSD_CODEC_LABEL, bitDepth = 1, sampleRateHz = 2_822_400, channelCount = 2)
-        assertEquals(Reason.SOURCE_DSD, DirectUsbFormatGate.sourceRefusal(dsd)?.reason)
-        assertEquals("direct_usb.source_dsd", Reason.SOURCE_DSD.decisionCode())
-        assertEquals(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, DirectUsbFailure(Reason.SOURCE_DSD, "").toStrictFailure().first)
-    }
-
-    @Test
-    fun `a lossy codec is named even when the library has no bit depth for it`() {
-        // 4d: an MP3 usually has no bit depth, and "unknown format" would hide the real reason.
-        val failure = DirectUsbFormatGate.sourceRefusal(source(mime = MimeTypes.AUDIO_MPEG, bits = null))
-        assertEquals(Reason.SOURCE_NOT_LOSSLESS, failure?.reason)
-        assertEquals(null, DirectUsbFormatGate.sourceRefusal(source()))
+    fun `unknown float precision is refused on the direct path`() {
+        assertEquals(Reason.DECODER_PRECISION_LOST, reason(DirectUsbFormatGate.check(source(bits = null), decoded(), plan(24))))
     }
 
     @Test
@@ -134,13 +126,5 @@ class DirectUsbFormatGateTest {
         listOf(20, 32).forEach { bits ->
             assertEquals("$bits", Reason.SOURCE_BIT_DEPTH_UNSUPPORTED, reason(DirectUsbFormatGate.check(source(bits = bits), decoded(), plan(24))))
         }
-    }
-
-    @Test
-    fun `a source that needs trimming does not play`() {
-        val decision = DirectUsbFormatGate.check(source(), decoded(delay = 2112, padding = 0), plan(16)) as DirectUsbFormatGate.Decision.Rejected
-        assertEquals(Reason.SOURCE_FORMAT_UNSUPPORTED, decision.failure.reason)
-        assertTrue(decision.failure.detail, decision.failure.detail.contains("2112"))
-        assertEquals(Reason.SOURCE_FORMAT_UNSUPPORTED, reason(DirectUsbFormatGate.check(source(), decoded(padding = 576), plan(16))))
     }
 }

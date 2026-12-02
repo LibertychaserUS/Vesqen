@@ -56,7 +56,8 @@ internal object DeviceReportVocabulary {
         "usb_device", "usb_accessory", "usb_headset", "bluetooth_a2dp", "bluetooth_sco", "ble_headset", "ble_speaker",
         "ble_broadcast", "hearing_aid", "unknown",
     )
-    val outputDeclarations = OutputDeclaration.entries.mapTo(sortedSetOf()) { it.telemetryLabel }
+    val outputDeclarations = OutputDeclaration.entries.filter { it != OutputDeclaration.TRACK_NOT_STRICT }
+        .mapTo(sortedSetOf()) { it.telemetryLabel }
     val directModes = setOf("none", "offload", "offload_gapless", "bitstream")
     val mixerProfileTokens = setOf("default", "bit_perfect_capability")
     /**

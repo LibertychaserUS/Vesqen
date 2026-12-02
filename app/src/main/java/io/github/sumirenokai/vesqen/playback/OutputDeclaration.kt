@@ -7,6 +7,7 @@ enum class OutputDeclaration {
     BIT_PERFECT_ACTIVE,
     BIT_PERFECT_VERIFIED,
     BIT_PERFECT_FAILED,
+    TRACK_NOT_STRICT,
 }
 
 /** The text Audio Proof publishes for a declaration, e.g. "BIT PERFECT ACTIVE". */

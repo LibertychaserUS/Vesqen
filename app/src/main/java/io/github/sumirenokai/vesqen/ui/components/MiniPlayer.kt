@@ -46,11 +46,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.library.AudioTrack
+import io.github.sumirenokai.vesqen.playback.OutputDeclaration
 import io.github.sumirenokai.vesqen.playback.PlaybackSnapshot
 
 internal val MiniPlayerHeight = 64.dp
@@ -70,9 +72,10 @@ fun MiniPlayer(
 ) {
     val title = snapshot.title.ifBlank { stringResource(R.string.unknown_title) }
     val artist = snapshot.artist.ifBlank { stringResource(R.string.unknown_artist) }
-    // B · Paper & Sound: a paper-raised capsule with an ink hairline edge and a soft warm shadow. It
-    // keeps the PRD F3 content (artist line, previous / play / next); the output claim stays in Now's
-    // liner notes and Chain.
+    val outputNotice = if (snapshot.declaration == OutputDeclaration.TRACK_NOT_STRICT) {
+        stringResource(R.string.usb_track_not_strict)
+    } else null
+    // B · Paper & Sound: a paper-raised capsule with an ink hairline edge and a soft warm shadow.
     // Every curve inside shares a centre with the capsule ends (32 dp in from either end): the round
     // cover and the open-Now pill on the left, the next button on the right.
     val colors = LocalVesqenColors.current
@@ -109,6 +112,7 @@ fun MiniPlayer(
                         .weight(1f)
                         .heightIn(min = 56.dp)
                         .testTag("vesqen.mini-player.open-now")
+                        .semantics { if (outputNotice != null && titleOnly) stateDescription = outputNotice }
                         .clickable(
                             interactionSource = openNowInteraction,
                             indication = null,
@@ -145,9 +149,9 @@ fun MiniPlayer(
                                 modifier = if (titleOnly) Modifier.semantics { contentDescription = "$title, $artist" } else Modifier,
                             )
                             if (!titleOnly) Text(
-                                text = artist,
+                                text = outputNotice ?: artist,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (outputNotice == null) MaterialTheme.colorScheme.onSurfaceVariant else colors.warning,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

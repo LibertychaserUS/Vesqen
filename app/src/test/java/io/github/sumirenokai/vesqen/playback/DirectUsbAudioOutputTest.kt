@@ -640,11 +640,11 @@ class DirectUsbAudioOutputTest {
     @Test
     fun `the provider refuses what the format gate refuses and says why`() {
         val failures = mutableListOf<DirectUsbFailure>()
-        val mp3 = flac16.copy(codecMime = "audio/mpeg")
-        val provider = DirectUsbAudioOutputProvider(plan, openOutput = { FakeHandle() }, source = { mp3 }, onFailure = { failures += it })
+        val unsupported = flac16.copy(bitDepth = 32)
+        val provider = DirectUsbAudioOutputProvider(plan, openOutput = { FakeHandle() }, source = { unsupported }, onFailure = { failures += it })
         assertEquals(AudioOutputProvider.FORMAT_UNSUPPORTED, provider.getFormatSupport(formatConfig()).supportLevel)
         assertThrows(AudioOutputProvider.ConfigurationException::class.java) { provider.getOutputConfig(formatConfig()) }
-        assertEquals(listOf(Reason.SOURCE_NOT_LOSSLESS), failures.map { it.reason })
+        assertEquals(listOf(Reason.SOURCE_BIT_DEPTH_UNSUPPORTED), failures.map { it.reason })
     }
 
     @Test

@@ -21,8 +21,7 @@ import io.github.sumirenokai.vesqen.library.DsdStreamInfo
 import io.github.sumirenokai.vesqen.library.looksLikeDsd
 import io.github.sumirenokai.vesqen.library.readDsdHeader
 import java.io.EOFException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import kotlin.math.roundToInt
 import kotlin.math.max
 import kotlin.math.min
 
@@ -135,8 +134,8 @@ internal class DsdExtractor(private val conversion: () -> DsdConversion = { DsdC
         // A read's frames, or the frames drained at the end, whichever is more.
         val maxFrames = maxOf(bytesPerChannel * 8 / converter.decimation, converter.latencyFrames) + 1
         pcm = FloatArray(maxFrames * info.channels)
-        sample = ParsableByteArray(pcm.size * 4)
-        val bitrate = outputRate * info.channels * 32
+        sample = ParsableByteArray(pcm.size * PCM_BYTES_PER_SAMPLE)
+        val bitrate = outputRate * info.channels * 24
         trackOutput.format(
             Format.Builder()
                 .setContainerMimeType(if (info.container == DsdContainer.DSF) DSF_MIME_TYPE else DFF_MIME_TYPE)
@@ -146,7 +145,7 @@ internal class DsdExtractor(private val conversion: () -> DsdConversion = { DsdC
                 .setMaxInputSize(sample.data.size)
                 .setChannelCount(info.channels)
                 .setSampleRate(outputRate)
-                .setPcmEncoding(C.ENCODING_PCM_FLOAT)
+                .setPcmEncoding(C.ENCODING_PCM_24BIT)
                 .build(),
         )
         extractorOutput.seekMap(DsdSeekMap(info, converter.decimation))
@@ -230,8 +229,16 @@ internal class DsdExtractor(private val conversion: () -> DsdConversion = { DsdC
 
     private fun writeSample(frames: Int, channels: Int, converter: DsdToPcmConverter) {
         if (frames <= 0) return
-        val size = frames * channels * 4
-        ByteBuffer.wrap(sample.data).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().put(pcm, 0, frames * channels)
+        val samples = frames * channels
+        val bytes = sample.data
+        for (index in 0 until samples) {
+            val value = (pcm[index] * 8_388_608f).roundToInt().coerceIn(-8_388_608, 8_388_607)
+            val offset = index * PCM_BYTES_PER_SAMPLE
+            bytes[offset] = value.toByte()
+            bytes[offset + 1] = (value shr 8).toByte()
+            bytes[offset + 2] = (value shr 16).toByte()
+        }
+        val size = samples * PCM_BYTES_PER_SAMPLE
         sample.setPosition(0)
         trackOutput.sampleData(sample, size)
         val timeUs = startTimeUs + Util.scaleLargeTimestamp(framesWritten, C.MICROS_PER_SECOND, converter.outputRate.toLong())
@@ -240,6 +247,7 @@ internal class DsdExtractor(private val conversion: () -> DsdConversion = { DsdC
     }
 
     private companion object {
+        const val PCM_BYTES_PER_SAMPLE = 3
         const val DFF_BYTES_PER_READ = 4096
     }
 }

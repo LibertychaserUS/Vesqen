@@ -379,12 +379,16 @@ class PlaybackService : MediaSessionService() {
             outputStateRepository,
             strictOutputAllowed = (application as VesqenApplication).premiumAccess::strictOutputAllowed,
             directRoute = directRoute,
+            rendererChecksDirectBoundaries = directRoute != null,
+            onNonStrictPlayback = telemetry::recordUsbPlaybackQuality,
+            dsdConversion = dsdConversion::conversion,
             onDuckIgnored = telemetry::recordIgnoredUsbDuck,
             onPlayerStopping = { sleepTimer?.onPlayerStopping(it) },
         ).also {
             usbOutputCoordinator = it
         }
-        val renderers = VesqenAudioRenderersFactory(this, outputCoordinator, telemetry::onDecoderOutputFormat, directRoute)
+        val renderers = VesqenAudioRenderersFactory(this, outputCoordinator, telemetry::onDecoderOutputFormat, directRoute,
+            outputCoordinator::directBoundaryAction)
         val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()

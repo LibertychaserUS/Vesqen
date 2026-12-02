@@ -71,8 +71,8 @@
     <string name="settings_system_output">系統輸出</string>
     <string name="settings_system_output_body">依 Android 的一般方式播放。系統可能混音、重新取樣，手機音量照常可調。</string>
     <string name="settings_strict_usb_output">嚴格 USB 輸出</string>
-    <string name="settings_strict_usb_output_body">僅將音訊輸出至相容的 USB DAC。開始播放、調整播放位置或切換音訊格式時，前 20 毫秒會淡入，除此之外不會更動音訊資料。需要 Android 14 以上版本；若不符合輸出條件，會停止播放。</string>
-    <string name="settings_strict_usb_output_body_direct">將音訊原樣輸出至 USB DAC，不經過 Android 混音、重新取樣或軟體音量調整。手機提供 Android 官方的 bit-perfect 通道時使用該通道，否則由 Vesqen 直接輸出至 DAC。DAC 不支援目前曲目的取樣率時，這首曲目不會播放。透過官方通道輸出時，開始播放、調整播放位置或切換格式後的前 20 毫秒會淡入。任一條件不符時將停止播放並說明原因。</string>
+    <string name="settings_strict_usb_output_body">透過 Android 官方通道輸出至相容的 USB DAC。能繼續播放的曲目會在播放頁和鏈路頁標示原因。</string>
+    <string name="settings_strict_usb_output_body_direct">優先使用 Android 官方通道，也可由 Vesqen 將 PCM 直接送往 DAC。需要轉換的曲目會有說明。遇到 DAC 無法承載的格式時，在該曲暫停。</string>
     <string name="settings_strict_usb_waiting">開始播放時，Vesqen 會檢查這支手機和 USB DAC 能否嚴格輸出。</string>
     <string name="settings_strict_usb_platform_unavailable">這支手機執行 Android %1$s（API %2$d），系統沒有提供官方通道。輕觸查看原因。</string>
     <string name="strict_usb_unavailable_title">無法使用嚴格 USB</string>
@@ -368,12 +368,12 @@
     <string name="chain_verified_title">輸出已通過外部驗證</string>
     <string name="chain_verified_body">記錄 %1$s 精確驗證了目前的應用程式版本、手機/ROM、DAC、來源格式與輸出格式。方法：%2$s。</string>
     <string name="chain_strict_failed_title">播放已停止</string>
-    <string name="chain_strict_failed_body">%1$s嚴格輸出不會自動切換為系統輸出。如需繼續播放，請在播放頁或設定中改用系統輸出。</string>
+    <string name="chain_strict_failed_body">%1$s 可改用系統輸出或換用相容的 DAC。</string>
     <string name="player_output_mode">輸出模式</string>
-    <string name="player_output_mode_body">關閉：使用 Android 系統輸出。開啟：要求 USB bit-perfect 輸出；條件不符時停止播放。開啟開關並不代表 bit-perfect 已生效或已通過外部驗證。</string>
+    <string name="player_output_mode_body">選擇系統輸出或嚴格 USB 輸出。播放頁和鏈路頁會顯示本曲的實際輸出狀態。</string>
     <string name="player_output_done">完成</string>
-    <string name="player_strict_failure_body">%1$s\n\n嚴格 USB 輸出不會自動切換為系統輸出。可以使用相容的 DAC 再試一次，或改用系統輸出後重新播放。</string>
-    <string name="player_strict_failure_dsd_body">%1$s\n\n嚴格 USB 輸出不會自動切換為系統輸出。請改用系統輸出後重新播放。</string>
+    <string name="player_strict_failure_body">%1$s\n\n可換用相容的 DAC，或改用系統輸出。</string>
+    <string name="player_strict_failure_dsd_body">%1$s\n\n改用系統輸出即可播放轉換後的曲目。</string>
     <string name="player_use_system_output">切換為系統輸出</string>
     <string name="player_keep_strict_output">保留嚴格模式</string>
     <string name="chain_core_source">01 · 來源檔案</string>
@@ -1077,7 +1077,7 @@
     <string name="premium_activation_not_genuine">這個啟用碼在這個版本的 Vesqen 中無效。</string>
     <string name="premium_activation_revoked">這個啟用碼已作廢。如果是在 Vesqen 官方網站購買的，請寄電子郵件至 vesqen@sumirenokai.com 申請新的啟用碼。</string>
     <string name="premium_open">查看進階功能</string>
-    <string name="player_trial_ended_body">%1$s\n\n嚴格 USB 輸出不會自動切換為系統輸出。可以一次性買斷進階功能，或改用系統輸出後重新播放。</string>
+    <string name="player_trial_ended_body">%1$s\n\n可查看進階功能或改用系統輸出。</string>
     <plurals name="unmatched_records_prompt">
         <item quantity="other">有 %1$d 首歌曲的收藏、播放記錄或在播放清單中的位置未能對應</item>
     </plurals>
@@ -1159,4 +1159,11 @@
     <string name="folder_next">下一個資料夾</string>
     <string name="usb_event_interrupted">USB 輸出中斷約 %1$.1f 秒。</string>
     <string name="usb_event_duck_ignored">已忽略降低音量要求。</string>
+    <string name="usb_track_not_strict">本曲未嚴格輸出</string>
+    <string name="usb_quality_lossy">有損來源，解碼資料原樣輸出。</string>
+    <string name="usb_quality_dsd">DSD 轉換輸出，非 bit-perfect。</string>
+    <string name="usb_quality_trial">試用已結束，正在使用系統輸出。</string>
+    <string name="usb_pause_for_quality">無法嚴格輸出時暫停</string>
+    <string name="usb_pause_for_quality_body">曲目需要轉換或嚴格輸出試用結束時暫停播放。</string>
+    <string name="usb_skip_incompatible">跳過這首</string>
 </resources>

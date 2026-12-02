@@ -74,8 +74,8 @@
     <string name="settings_system_output">System output</string>
     <string name="settings_system_output_body">Plays through Android’s normal playback path. The system may mix and resample the audio, and the phone’s volume controls work as usual.</string>
     <string name="settings_strict_usb_output">Strict USB output</string>
-    <string name="settings_strict_usb_output_body">Sends audio to a compatible USB DAC only, unaltered except for a 20 ms fade-in after starting, seeking or changing format. Needs Android 14 or later. If a condition fails, playback stops.</string>
-    <string name="settings_strict_usb_output_body_direct">Sends audio to the USB DAC unaltered, without Android mixing, resampling or software volume. Uses Android’s official bit-perfect path where the phone offers it; otherwise Vesqen outputs directly to the DAC. If the DAC does not support a track’s sample rate, that track does not play. On the official path, the first 20 ms after starting, seeking or changing format are faded in. If a condition fails, playback stops and the reason is shown.</string>
+    <string name="settings_strict_usb_output_body">Uses Android’s strict output on compatible USB DACs. Tracks that can still play continue with an explanation in Now and Chain.</string>
+    <string name="settings_strict_usb_output_body_direct">Uses Android’s strict output where available, or sends PCM directly to the DAC. Tracks that need conversion are marked. If the DAC cannot carry a format, playback pauses at that track.</string>
     <string name="settings_strict_usb_waiting">When playback starts, Vesqen checks whether this phone and the USB DAC support strict output.</string>
     <string name="settings_strict_usb_platform_unavailable">This phone runs Android %1$s (API %2$d), which has no official bit-perfect interface. Tap for details.</string>
     <string name="strict_usb_unavailable_title">Strict USB output unavailable</string>
@@ -375,12 +375,12 @@
     <string name="chain_verified_title">Externally verified output</string>
     <string name="chain_verified_body">Record %1$s verifies this exact app build, phone/ROM, DAC, source format and sink format. Method: %2$s.</string>
     <string name="chain_strict_failed_title">Playback stopped</string>
-    <string name="chain_strict_failed_body">%1$s Strict output does not switch to system output on its own. To continue playback, choose System output in the player or in Settings.</string>
+    <string name="chain_strict_failed_body">%1$s Choose System output to continue or use a compatible DAC.</string>
     <string name="player_output_mode">Output mode</string>
-    <string name="player_output_mode_body">Off: Android system output. On: require USB bit-perfect output; playback stops when the conditions are not met. Enabling this switch is not proof of bit-perfect output or external verification.</string>
+    <string name="player_output_mode_body">Choose System output or Strict USB output. Now and Chain show what this track is actually using.</string>
     <string name="player_output_done">Done</string>
-    <string name="player_strict_failure_body">%1$s\n\nStrict USB output does not switch to system output on its own. Try a compatible DAC, or switch to System output and play again.</string>
-    <string name="player_strict_failure_dsd_body">%1$s\n\nStrict USB output does not switch to system output on its own. Switch to System output and play again.</string>
+    <string name="player_strict_failure_body">%1$s\n\nTry a compatible DAC or choose System output.</string>
+    <string name="player_strict_failure_dsd_body">%1$s\n\nChoose System output to hear the converted track.</string>
     <string name="player_use_system_output">Use System output</string>
     <string name="player_keep_strict_output">Keep strict output</string>
     <string name="chain_core_source">01 · Source file</string>
@@ -1106,7 +1106,7 @@
     <string name="premium_activation_not_genuine">This activation code is not valid for this version of Vesqen.</string>
     <string name="premium_activation_revoked">This activation code has been revoked. If you purchased it on the Vesqen website, email vesqen@sumirenokai.com to request a new one.</string>
     <string name="premium_open">View Pro features</string>
-    <string name="player_trial_ended_body">%1$s\n\nStrict USB output does not switch to system output on its own. You can unlock Pro features with a one-time purchase, or switch to System output and play again.</string>
+    <string name="player_trial_ended_body">%1$s\n\nView the Pro features or choose System output.</string>
     <plurals name="unmatched_records_prompt">
         <item quantity="one">The favorites, play history or places in playlists of %1$d song could not be matched</item>
         <item quantity="other">The favorites, play history or places in playlists of %1$d songs could not be matched</item>
@@ -1191,4 +1191,11 @@
     <string name="folder_next">Next folder</string>
     <string name="usb_event_interrupted">USB output was interrupted for about %1$.1f seconds.</string>
     <string name="usb_event_duck_ignored">A request to lower the volume was ignored.</string>
+    <string name="usb_track_not_strict">This track is not bit-perfect</string>
+    <string name="usb_quality_lossy">Lossy source. The decoded PCM is sent unchanged.</string>
+    <string name="usb_quality_dsd">Converted DSD output. Playback is not bit-perfect.</string>
+    <string name="usb_quality_trial">Your trial ended. Playback is using System output.</string>
+    <string name="usb_pause_for_quality">Pause when strict output is unavailable</string>
+    <string name="usb_pause_for_quality_body">Pause for tracks that require conversion or when the strict output trial ends.</string>
+    <string name="usb_skip_incompatible">Skip this track</string>
 </resources>
