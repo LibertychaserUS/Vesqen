@@ -12,6 +12,9 @@ data class UsbAudioTopology(
     val configurations: List<UacConfiguration>,
 ) {
     val functions: List<UacFunction> get() = configurations.flatMap(UacConfiguration::functions)
+
+    fun forConfiguration(value: Int): UsbAudioTopology? =
+        configurations.singleOrNull { it.value == value }?.let { copy(configurations = listOf(it)) }
 }
 
 data class UacConfiguration(
@@ -220,6 +223,14 @@ data class UacAltSetting(
                 if (format.subslotBytes !in 2..4 || format.bitResolution !in 1..format.subslotBytes * 8) {
                     add(UacStreamingBlocker.BAD_SAMPLE_LAYOUT)
                 }
+                if (version == UacVersion.UAC1 && isPlayback && !endpointSetsSampleRate) {
+                    val multipleRates = when (val rates = format.sampleRates) {
+                        is SampleRates.Discrete -> rates.ratesHz.distinct().size > 1
+                        is SampleRates.Continuous -> rates.minHz < rates.maxHz
+                        SampleRates.RuntimeUnknown -> false
+                    }
+                    if (multipleRates) add(UacStreamingBlocker.NO_SAMPLE_RATE_CONTROL)
+                }
             }
             val endpoint = dataEndpoint
             if (endpoint == null) {
@@ -286,6 +297,7 @@ enum class UacStreamingBlocker {
     FEEDBACK_BAD_INTERVAL,
     FEEDBACK_BAD_REFRESH,
     FEEDBACK_BAD_REFERENCE,
+    NO_SAMPLE_RATE_CONTROL,
 }
 
 internal const val USB_STREAMING_TERMINAL = 0x0101

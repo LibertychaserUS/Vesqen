@@ -13,6 +13,7 @@ import io.github.sumirenokai.vesqen.ui.theme.VesqenSpacing
 @Composable
 internal fun EqualButtons(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Layout(content, modifier) { buttons, constraints ->
+        if (buttons.isEmpty()) return@Layout layout(constraints.minWidth, constraints.minHeight) {}
         val gap = VesqenSpacing.sm.roundToPx()
         val width = constraints.maxWidth
         val share = (width - gap * (buttons.size - 1)) / buttons.size

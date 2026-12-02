@@ -138,12 +138,31 @@ class StreamingPlannerTest {
 
     @Test
     fun `a continuous range includes its limits`() {
-        val function = function(alt(endpoint(maxPacket = 1024), rates = SampleRates.Continuous(8_000, 96_000)))
+        val function = function(alt(endpoint(maxPacket = 1024), rates = SampleRates.Continuous(8_000, 96_000))
+            .copy(endpointSetsSampleRate = true))
 
         assertEquals(8_000, planned(function, UsbBusSpeed.FULL, 8_000, 16).sampleRateHz)
         assertEquals(96_000, planned(function, UsbBusSpeed.FULL, 96_000, 16).sampleRateHz)
         assertEquals(StreamingRefusal.NO_MATCHING_FORMAT, refused(function, UsbBusSpeed.FULL, 7_999, 16))
         assertEquals(StreamingRefusal.NO_MATCHING_FORMAT, refused(function, UsbBusSpeed.FULL, 96_001, 16))
+    }
+
+    @Test
+    fun `uac1 without rate control can only use a fixed sample rate setting`() {
+        val deviceEndpoint = endpoint(maxPacket = 1024)
+        for (rates in listOf(SampleRates.Discrete(listOf(44_100, 48_000)), SampleRates.Continuous(44_100, 48_000))) {
+            val variableRate = alt(deviceEndpoint, rates = rates)
+            assertEquals(StreamingRefusal.NO_MATCHING_FORMAT, refused(function(variableRate), UsbBusSpeed.FULL, 48_000, 16))
+            assertEquals(
+                true,
+                planned(function(variableRate.copy(endpointSetsSampleRate = true)), UsbBusSpeed.FULL, 48_000, 16)
+                    .endpointSetsSampleRate,
+            )
+        }
+        for (rates in listOf(SampleRates.Discrete(listOf(48_000, 48_000)), SampleRates.Continuous(48_000, 48_000))) {
+            val fixedRate = function(alt(deviceEndpoint, rates = rates))
+            assertEquals(false, planned(fixedRate, UsbBusSpeed.FULL, 48_000, 16).endpointSetsSampleRate)
+        }
     }
 
     @Test
@@ -350,7 +369,7 @@ class StreamingPlannerTest {
     private fun alt(
         data: UacEndpoint,
         alternate: Int = 1,
-        rates: SampleRates = SampleRates.Discrete(listOf(8_000, 48_000)),
+        rates: SampleRates = SampleRates.Discrete(listOf(48_000)),
         feedback: UacEndpoint? = null,
         version: UacVersion = UacVersion.UAC1,
     ) = UacAltSetting(

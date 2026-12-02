@@ -1,10 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFile, execFileSync, spawnSync} from 'node:child_process';
 import {generateKeyPairSync, createPublicKey} from 'node:crypto';
-import {mkdtempSync, readFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {promisify} from 'node:util';
 import {decode, display, encode, signCode, verifyCode} from '../src/activation-code.js';
 import {Database} from './database.js';
 
@@ -58,8 +59,9 @@ test('base32 round-trips every byte value and rejects nonzero padding', () => {
   assert.throws(() => decode(text.slice(0, -1) + '1'), /padding_invalid/);
 });
 
-test('the issue command never repeats a serial and keeps the ledger as the record', () => {
+test('the issue command never repeats a serial and keeps the ledger as the record', t => {
   const dir = mkdtempSync(join(tmpdir(), 'vesqen-codes-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
   const pem = join(dir, 'key.pem');
   execFileSync(process.execPath, [script, 'keygen', '--key-id', '1', '--out', pem]);
   const ledger = join(dir, 'ledger.json');
@@ -89,4 +91,68 @@ test('the issue command never repeats a serial and keeps the ledger as the recor
   for (const line of [...sql, ...sql]) db.db.exec(line);
   assert.deepEqual(db.rows('SELECT serial FROM activation_codes ORDER BY serial').map(row => row.serial), [1, 2, 3]);
   db.close();
+});
+
+test('issuing requires the ledger lock and keeps a reservation if publishing fails', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'vesqen-codes-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const pem = join(dir, 'key.pem');
+  const ledger = join(dir, 'ledger.json');
+  writeFileSync(pem, freshKey().pem, {mode:0o600});
+  const run = (out, ...extra) => spawnSync(process.execPath, [
+    script, 'issue', '--key', pem, '--key-id', '1', '--ledger', ledger, '--count', '1', '--out', join(dir, out), ...extra,
+  ], {encoding:'utf8'});
+  const lastSerial = () => JSON.parse(readFileSync(ledger, 'utf8')).keys['1'].lastSerial;
+  const serialIn = name => Number(readFileSync(join(dir, name), 'utf8').split('\n')[1].split(',')[0]);
+
+  assert.equal(run('first.csv', '--init').status, 0);
+  mkdirSync(`${ledger}.lock`);
+  const occupied = run('blocked.csv');
+  assert.notEqual(occupied.status, 0);
+  assert.match(occupied.stderr, /ledger locked/i);
+  assert.ok(!existsSync(join(dir, 'blocked.csv')));
+  assert.equal(lastSerial(), 1);
+  rmdirSync(`${ledger}.lock`);
+
+  const failed = run('absent-directory/second.csv');
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /reserved serials 2-2.*CSV was not published/i);
+  assert.equal(lastSerial(), 2);
+
+  assert.equal(run('third.csv').status, 0);
+  assert.equal(serialIn('third.csv'), 3);
+  assert.equal(lastSerial(), 3);
+
+  const insideLock = run('ledger.json.lock/deleted.csv');
+  assert.notEqual(insideLock.status, 0);
+  assert.match(insideLock.stderr, /output directory is reserved for the ledger lock/i);
+  assert.ok(!existsSync(join(dir, 'ledger.json.lock')));
+});
+
+test('overlapping issuers never publish the same serial range', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'vesqen-codes-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const pem = join(dir, 'key.pem');
+  const ledger = join(dir, 'ledger.json');
+  writeFileSync(pem, freshKey().pem, {mode:0o600});
+  const exec = promisify(execFile);
+  const outputs = Array.from({length:5}, (_, index) => join(dir, `codes-${index}.csv`));
+  const batchSize = 40;
+  const results = await Promise.allSettled(outputs.map(out => exec(process.execPath, [
+    script, 'issue', '--key', pem, '--key-id', '1', '--ledger', ledger, '--count', String(batchSize), '--out', out, '--init',
+  ])));
+  const serials = [];
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'rejected') {
+      assert.match(result.reason.stderr, /ledger locked/i);
+      assert.ok(!existsSync(outputs[index]));
+    } else {
+      const rows = readFileSync(outputs[index], 'utf8').trim().split('\n').slice(1);
+      assert.equal(rows.length, batchSize);
+      serials.push(...rows.map(row => Number(row.split(',')[0])));
+    }
+  }
+  assert.ok(serials.length >= batchSize);
+  assert.deepEqual(serials.sort((a, b) => a - b), Array.from({length:serials.length}, (_, index) => index + 1));
+  assert.equal(JSON.parse(readFileSync(ledger, 'utf8')).keys['1'].lastSerial, serials.length);
 });

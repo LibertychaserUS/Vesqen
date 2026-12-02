@@ -89,6 +89,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -336,11 +337,15 @@ fun NowScreen(
     onToggleLyrics: () -> Unit = {},
     onImportLyrics: (AudioTrack) -> Unit = {},
     onRemoveLyrics: (Long) -> Unit = {},
+    playbackPosition: State<Long>? = null,
 ) {
     if (!snapshot.hasActiveTrack) {
         NowEmbeddedEmptyState(modifier = modifier)
         return
     }
+
+    // Keep the position state unread here so playback ticks stay in the controls that need it.
+    val position = playbackPosition ?: rememberUpdatedState(snapshot.positionMs)
 
     // Null unless Vesqen's own USB output holds a DAC (D4).
     val usbVolumeControl = LocalDirectUsbVolume.current
@@ -440,6 +445,7 @@ fun NowScreen(
             if (isLandscape && maxWidth > maxHeight) {
                 NowLandscapePage(
                     snapshot = snapshot,
+                    playbackPosition = position,
                     currentTrack = currentTrack,
                     presentation = trackPresentation,
                     trackLyrics = trackLyrics,
@@ -455,6 +461,7 @@ fun NowScreen(
             } else {
                 NowPortraitPage(
                     snapshot = snapshot,
+                    playbackPosition = position,
                     currentTrack = currentTrack,
                     presentation = trackPresentation,
                     trackLyrics = trackLyrics,
@@ -579,6 +586,7 @@ private fun FixedUsbVolumeLabel() {
 @Composable
 private fun NowPortraitPage(
     snapshot: PlaybackSnapshot,
+    playbackPosition: State<Long>,
     currentTrack: AudioTrack?,
     presentation: NowTrackPresentation,
     trackLyrics: TrackLyrics?,
@@ -624,7 +632,7 @@ private fun NowPortraitPage(
                     val pane = @Composable { stage: Modifier ->
                         NowLyricsPane(
                             lyrics = trackLyrics,
-                            positionMs = snapshot.positionMs,
+                            playbackPosition = playbackPosition,
                             durationMs = snapshot.durationMs,
                             isPlaying = snapshot.isPlaying,
                             canSeek = snapshot.isControllerReady,
@@ -671,6 +679,7 @@ private fun NowPortraitPage(
                 )
                 PlaybackProgress(
                     snapshot = snapshot,
+                    playbackPosition = playbackPosition,
                     onSeek = actions.onSeek,
                     modifier = Modifier.padding(top = VesqenSpacing.sm),
                 )
@@ -703,6 +712,7 @@ private val LANDSCAPE_VOLUME_BAR_MIN_HEIGHT = 360.dp
 @Composable
 private fun NowLandscapePage(
     snapshot: PlaybackSnapshot,
+    playbackPosition: State<Long>,
     currentTrack: AudioTrack?,
     presentation: NowTrackPresentation,
     trackLyrics: TrackLyrics?,
@@ -740,7 +750,7 @@ private fun NowLandscapePage(
             } else if (actions.lyricsShown) {
                 NowLyricsPane(
                     lyrics = trackLyrics,
-                    positionMs = snapshot.positionMs,
+                    playbackPosition = playbackPosition,
                     durationMs = snapshot.durationMs,
                     isPlaying = snapshot.isPlaying,
                     canSeek = snapshot.isControllerReady,
@@ -777,7 +787,7 @@ private fun NowLandscapePage(
                 showArtist = !compressed,
             )
             Spacer(Modifier.weight(1f))
-            PlaybackProgress(snapshot = snapshot, onSeek = actions.onSeek)
+            PlaybackProgress(snapshot = snapshot, playbackPosition = playbackPosition, onSeek = actions.onSeek)
             NowTransport(
                 snapshot = snapshot,
                 currentTrack = currentTrack,
@@ -1373,6 +1383,7 @@ private fun NotesRow(step: String, valueAndConfidence: Pair<String, String>, tag
 @Composable
 private fun PlaybackProgress(
     snapshot: PlaybackSnapshot,
+    playbackPosition: State<Long>,
     onSeek: (positionMs: Long, queueEntryId: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1384,8 +1395,10 @@ private fun PlaybackProgress(
     fun scrubbing() = scrubEntry != null && scrubEntry == snapshot.queueEntryId
     var seekPosition by remember { mutableFloatStateOf(0f) }
     val interactionSource = remember { MutableInteractionSource() }
-    LaunchedEffect(snapshot.queueEntryId, snapshot.durationMs, snapshot.positionMs) {
-        if (!scrubbing()) seekPosition = snapshot.positionMs.coerceIn(0, snapshot.durationMs).toFloat()
+    LaunchedEffect(snapshot.queueEntryId, snapshot.durationMs, playbackPosition) {
+        snapshotFlow { playbackPosition.value }.collect { position ->
+            if (!scrubbing()) seekPosition = position.coerceIn(0, snapshot.durationMs).toFloat()
+        }
     }
     val positionLabel = stringResource(
         R.string.playback_position,

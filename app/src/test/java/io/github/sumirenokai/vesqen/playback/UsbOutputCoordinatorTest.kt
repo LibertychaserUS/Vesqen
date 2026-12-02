@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -45,10 +46,15 @@ import io.github.sumirenokai.vesqen.usb.session.CleanupStep
 import io.github.sumirenokai.vesqen.usb.session.TakeoverMarker
 import io.github.sumirenokai.vesqen.usb.session.DirectUsbFailure
 import io.github.sumirenokai.vesqen.usb.session.UsbDeviceIdentity
+import io.github.sumirenokai.vesqen.usb.engine.UsbStreamEngine
+import io.github.sumirenokai.vesqen.usb.plan.UsbBusSpeed
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.junit.After
@@ -104,10 +110,17 @@ class UsbOutputCoordinatorTest {
     private val playerCalls = mutableListOf<String>()
     /** Robolectric cannot play an item to its end, so a natural change sets the period Media3 would report. */
     private var playingPeriodIndex: Int? = null
-    private val player = recordingPlayer(realPlayer, playerCalls) { playingPeriodIndex }
+    private var reportedPlaybackState: Int? = null
+    private val player = recordingPlayer(
+        realPlayer,
+        playerCalls,
+        periodIndex = { playingPeriodIndex },
+        playbackState = { reportedPlaybackState },
+    )
     private val dac = audioDevice(id = 11)
     private var strictAllowed = true
     private lateinit var coordinator: UsbOutputCoordinator
+    private var sleepTimer: PlaybackSleepTimer? = null
 
     private fun start(modifyAudioSettingsGranted: Boolean = true, usbHost: Boolean = true, direct: DirectUsbRoute? = null) {
         if (modifyAudioSettingsGranted) {
@@ -121,12 +134,14 @@ class UsbOutputCoordinatorTest {
             mixerAdapter = mixer,
             strictOutputAllowed = { strictAllowed },
             directRoute = direct,
+            onPlayerStopping = { sleepTimer?.onPlayerStopping(it) },
         )
         coordinator.attachPlayer(player)
     }
 
     @After
     fun tearDown() {
+        sleepTimer?.close()
         if (::coordinator.isInitialized) coordinator.close()
         realPlayer.release()
         RoutableAudioTrackShadow.accepted = true
@@ -991,6 +1006,77 @@ class UsbOutputCoordinatorTest {
     }
 
     // Pausing and reopening the gate
+
+    @Test
+    fun `stopping strict official playback closes the gate even when play is still requested`() {
+        val output = reachActive()
+
+        player.stop()
+        idle()
+
+        assertTrue(player.playWhenReady)
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        output.play()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+    }
+
+    @Test
+    fun `a route callback that sees the end of playback before the state callback closes the gate`() {
+        val output = reachActive()
+
+        // Make the terminal state visible before delivering its listener callback.
+        reportedPlaybackState = Player.STATE_ENDED
+        ShadowAudioTrack.setRoutedDevice(null)
+        ShadowAudioTrack.setRoutedDevice(dac)
+        idle()
+
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+    }
+
+    @Test
+    fun `transient focus loss gates strict official playback until playback resumes`() {
+        val output = reachActive()
+
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        assertTrue(player.playWhenReady)
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        // A renderer play request and route verification can arrive during suppression.
+        output.pause()
+        output.play()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        idle()
+        assertStatus(UsbOutputPhase.ACTIVE, "strict_usb.active")
+        assertTrue(output.write(pcm(), 1, 0))
+    }
+
+    @Test
+    fun `strict official playback resumes when both renderer calls precede the focus callbacks`() {
+        val output = reachActive()
+
+        output.pause()
+        output.play()
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        idle()
+        assertStatus(UsbOutputPhase.ACTIVE, "strict_usb.active")
+        assertTrue(output.write(pcm(), 1, 0))
+    }
 
     @Test
     fun `pausing closes the gate and revokes active until the output plays again`() {
@@ -2160,6 +2246,269 @@ class UsbOutputCoordinatorTest {
         checkNotNull(direct.listener).onOutputActive(uid, active = true)
     }
 
+    @Test
+    fun `a retry after failure starts one takeover even when the old task is still queued`() {
+        connect(dac)
+        start(direct = direct)
+        loadTrack()
+        coordinator.requestMode(UsbOutputMode.STRICT_BIT_PERFECT)
+        assertEquals(UsbOutputPhase.APPLYING, status().phase)
+        player.volume = 0.5f
+        assertEquals(UsbOutputPhase.FAILED, status().phase)
+        player.volume = 1f
+        direct.deferTakeover = true
+        player.play()
+        assertEquals(UsbOutputPhase.APPLYING, status().phase)
+        direct.calls.clear()
+
+        idle()
+
+        assertEquals(direct.calls.toString(), 1, direct.calls.count { it == "takeOver" })
+    }
+
+    @Test
+    fun `queued strict requests use the latest track and rebuild only once`() {
+        connectDacWithMixer()
+        start()
+        loadTrack(sampleRateHz = 44_100)
+        coordinator.requestMode(UsbOutputMode.STRICT_BIT_PERFECT)
+        player.setMediaItem(mediaItem(sampleRateHz = 48_000))
+        player.play()
+        playerCalls.clear()
+        mixer.calls.clear()
+
+        idle()
+
+        assertEquals(1, playerCalls.count { it == "prepare" })
+        assertEquals(1, mixer.calls.count { it == "profiles(${dac.id})" })
+        strictOutput()
+        idle()
+        assertTrue(player.playWhenReady)
+    }
+
+    @Test
+    fun `returning direct USB to system output keeps the countdown across the rebuild`() {
+        reachDirectActive()
+        val timer = startCountdown()
+        val countdown = timer.state
+        val entry = player.currentMediaItem?.queueEntryId()
+        direct.deferTakeover = true
+
+        coordinator.requestMode(UsbOutputMode.SYSTEM)
+        idle()
+
+        val done = checkNotNull(direct.pendingRelease)
+        assertEquals(androidx.media3.common.Player.STATE_IDLE, player.playbackState)
+        assertEquals(entry, player.currentMediaItem?.queueEntryId())
+        assertEquals(countdown, timer.state)
+
+        done(RELEASED)
+        idle()
+        assertEquals(UsbOutputPhase.SYSTEM, status().phase)
+        assertTrue("prepare" in playerCalls)
+        assertEquals(countdown, timer.state)
+
+        player.stop()
+        idle()
+        assertEquals(SleepTimerMode.OFF, timer.state.mode)
+    }
+
+    @Test
+    fun `a queued reconfiguration does not inspect a DAC just returned while paused`() {
+        reachDirectActive()
+        player.pause()
+        idle()
+
+        // Queue reconfiguration behind the already due pause deadline.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(30_001))
+        direct.calls.clear()
+        coordinator.requestMode(UsbOutputMode.STRICT_BIT_PERFECT)
+        idle()
+
+        assertStatus(UsbOutputPhase.AVAILABLE, "direct_usb.available")
+        assertFalse(player.playWhenReady)
+        assertEquals(listOf("release"), direct.calls)
+    }
+
+    @Test
+    fun `a Play that first recovers the DAC preserves the countdown`() {
+        connectDacWithMixer()
+        start(direct = direct)
+        loadTrack()
+        requestStrict()
+        val timer = startCountdown()
+        val countdown = timer.state
+        direct.recoveryPending = true
+        direct.deferRecovery = true
+
+        player.play()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "direct_usb.recovering")
+        assertEquals(countdown, timer.state)
+
+        // A further Play while recovery is pending stops a re-prepared player again.
+        player.pause()
+        player.prepare()
+        player.play()
+        idle()
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertEquals(countdown, timer.state)
+
+        direct.recoveryPending = false
+        checkNotNull(direct.pendingRecovery)(DirectUsbRecoveryResult())
+        idle()
+        strictOutput()
+        idle()
+        assertTrue(player.playWhenReady)
+        assertEquals(countdown, timer.state)
+    }
+
+    @Test
+    fun `first use confirmation preserves the countdown across the waiting period`() {
+        val device = UsbDeviceIdentity(1, 2, 3)
+        assertCountdownSurvivesConsent(DirectUsbInspection.IntroductionNeeded("Test DAC", device), DIRECT_USB_INTRODUCTION)
+    }
+
+    @Test
+    fun `fixed volume confirmation preserves the countdown across the waiting period`() {
+        val device = UsbDeviceIdentity(1, 2, 3)
+        assertCountdownSurvivesConsent(DirectUsbInspection.Ready("Test DAC", PLAN_48K_24, device), FIXED_VOLUME_CONFIRMATION)
+    }
+
+    private fun assertCountdownSurvivesConsent(inspection: DirectUsbInspection, code: String) {
+        direct.inspection = inspection
+        connect(dac)
+        start(direct = direct)
+        loadTrack()
+        player.play()
+        idle()
+        val timer = startCountdown()
+        val countdown = timer.state
+
+        requestStrict()
+        assertEquals(code, status().decisionCode)
+        assertEquals(countdown, timer.state)
+        assertTrue(answer(status(), true))
+        idle()
+        assertTrue(player.playWhenReady)
+        assertEquals(countdown, timer.state)
+    }
+
+    @Test
+    fun `a paused direct USB session can return the device without losing its countdown`() {
+        reachDirectActive()
+        val timer = startCountdown()
+        val countdown = timer.state
+        val returned = returnPausedDirectDevice()
+        assertEquals(countdown, timer.state)
+
+        returned(RELEASED)
+        idle()
+
+        assertEquals(UsbOutputPhase.AVAILABLE, status().phase)
+        assertEquals(androidx.media3.common.Player.STATE_IDLE, player.playbackState)
+        assertEquals(countdown, timer.state)
+
+        player.clearMediaItems()
+        idle()
+        assertEquals(SleepTimerMode.OFF, timer.state.mode)
+    }
+
+    @Test
+    fun `a countdown expiring during USB cleanup cancels the pending resume`() {
+        reachDirectActive()
+        var now = 0L
+        lateinit var expire: () -> Unit
+        val scheduler = SleepTimerScheduler { _, callback ->
+            expire = callback
+            {}
+        }
+        val timer = startCountdown(scheduler, clock = { now })
+        direct.deferTakeover = true
+
+        coordinator.requestMode(UsbOutputMode.SYSTEM)
+        idle()
+        val returned = checkNotNull(direct.pendingRelease)
+        assertTrue(player.playWhenReady)
+
+        now = checkNotNull(timer.state.deadlineElapsedRealtimeMs)
+        expire()
+        assertEquals(SleepTimerMode.OFF, timer.state.mode)
+        assertFalse(player.playWhenReady)
+
+        returned(RELEASED)
+        idle()
+        assertEquals(UsbOutputPhase.SYSTEM, status().phase)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun `a failed USB return cancels the countdown even when the player is already paused and idle`() {
+        reachDirectActive()
+        val timer = startCountdown()
+        val returned = returnPausedDirectDevice()
+        assertEquals(SleepTimerMode.COUNTDOWN, timer.state.mode)
+
+        returned(CLEANUP_FAILED)
+        idle()
+
+        assertEquals(UsbOutputPhase.FAILED, status().phase)
+        assertEquals(SleepTimerMode.OFF, timer.state.mode)
+    }
+
+    @Test
+    fun `a controller Stop after a paused USB return still cancels the countdown`() {
+        reachDirectActive()
+        val timer = startCountdown()
+        returnPausedDirectDevice()(RELEASED)
+        idle()
+        assertEquals(SleepTimerMode.COUNTDOWN, timer.state.mode)
+        val controllerPlayer = PlayOrderSessionPlayer(player, onStop = { timer.onPlayerStopping(forOutputReturn = false) })
+
+        controllerPlayer.stop()
+        idle()
+
+        assertEquals(SleepTimerMode.OFF, timer.state.mode)
+        assertFalse(timer.apply(SleepTimerRequest.Countdown(120_000, false)))
+    }
+
+    @Test
+    fun `a paused USB return keeps an end-of-track request on the same queue entry`() {
+        reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "second")))
+        val timer = PlaybackSleepTimer(player, SleepTimerScheduler { _, _ -> {} }) {}
+        sleepTimer = timer
+        assertTrue(timer.apply(SleepTimerRequest.EndOfTrack(checkNotNull(player.currentMediaItem).queueEntryId())))
+        val endOfTrack = timer.state
+
+        returnPausedDirectDevice()(RELEASED)
+        idle()
+        assertEquals(endOfTrack, timer.state)
+        assertTrue(player.pauseAtEndOfMediaItems)
+
+        player.seekToNextMediaItem()
+        idle()
+        assertEquals(SleepTimerMode.OFF, timer.state.mode)
+        assertFalse(player.pauseAtEndOfMediaItems)
+    }
+
+    private fun returnPausedDirectDevice(): (DirectUsbReleaseResult) -> Unit {
+        direct.deferTakeover = true
+        player.pause()
+        idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(30))
+        assertEquals(androidx.media3.common.Player.STATE_IDLE, player.playbackState)
+        return checkNotNull(direct.pendingRelease)
+    }
+
+    private fun startCountdown(
+        scheduler: SleepTimerScheduler = SleepTimerScheduler { _, _ -> {} },
+        clock: () -> Long = android.os.SystemClock::elapsedRealtime,
+    ): PlaybackSleepTimer = PlaybackSleepTimer(player, scheduler, clock) {}
+        .also {
+            sleepTimer = it
+            assertTrue(it.apply(SleepTimerRequest.Countdown(120_000, false)))
+        }
+
     private val direct = FakeDirectRoute()
 
     private fun reachDirectActive(items: List<MediaItem> = listOf(mediaItem())) {
@@ -2789,20 +3138,219 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
-    @Config(shadows = [RevokedDescriptorConnection::class])
+    @Config(shadows = [InspectionConnectionShadow::class])
     fun `revocation during descriptor inspection closes the connection and fails before takeover`() {
-        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678)
+        withInspectionRoute { route, drainControl ->
+            start(direct = route)
+            loadTrack()
+            requestStrict()
+            repeat(3) { drainControl(); idle() } // Host presence, eligible device, then descriptors.
+            assertStatus(UsbOutputPhase.FAILED, "direct_usb.usb_permission_revoked")
+            assertEquals(1, InspectionConnectionShadow.closes)
+            assertFalse(player.playWhenReady)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `multi configuration inspection queries the DAC on USB control and delivers Ready on main`() {
+        withInspectionRoute(ready = true, multipleConfigurations = true) { route, drainControl ->
+            var decision: DirectUsbInspection? = null
+            route.inspect(SourcePcmFormat(48_000, 16, 2), { true }) {
+                assertSame(Looper.getMainLooper(), Looper.myLooper())
+                decision = it.getOrThrow()
+            }
+            drainControl()
+            idle() // Accept the device and schedule its descriptor read.
+            drainControl()
+            assertNull(decision)
+            idle()
+            assertTrue(decision is DirectUsbInspection.Ready)
+            assertEquals(1, InspectionConnectionShadow.configurationReads)
+            assertEquals(0, InspectionConnectionShadow.closes)
+            var released = false
+            route.release { released = true }
+            route.close()
+            assertFalse(released)
+            drainControl()
+            idle()
+            assertTrue(released)
+            assertEquals(1, InspectionConnectionShadow.closes)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `changing to system after the descriptor read discards the prepared connection`() {
+        withInspectionRoute(ready = true) { route, drainControl ->
+            start(direct = route)
+            loadTrack()
+            player.play()
+            requestStrict()
+            repeat(2) { drainControl(); idle() }
+            drainControl() // Ready is queued on main; the new mode wins before it is delivered.
+            coordinator.requestMode(UsbOutputMode.SYSTEM)
+            idle()
+            drainControl()
+            assertEquals(UsbOutputMode.SYSTEM, status().mode)
+            assertFalse(route.streaming)
+            assertEquals(1, InspectionConnectionShadow.closes)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `replacing the item while ready is queued only publishes the new formats decision`() {
+        withInspectionRoute(ready = true) { route, drainControl ->
+            start(direct = route)
+            loadTrack()
+            requestStrict()
+            repeat(2) { drainControl(); idle() }
+            drainControl()
+            loadTrack(sampleRateHz = 44_100) // Only the original item fits this 48 kHz fixture.
+            repeat(3) { drainControl(); idle() }
+            assertStatus(UsbOutputPhase.FAILED, "direct_usb.rate_unsupported")
+            assertTrue(published.none { it.decisionCode == "direct_usb.available" })
+            assertEquals(2, InspectionConnectionShadow.closes)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `an interruption during a pending inspection prevents takeover`() {
+        withInspectionRoute(ready = true) { route, drainControl ->
+            start(direct = route)
+            loadTrack()
+            player.play()
+            requestStrict()
+            repeat(2) { drainControl(); idle() }
+            drainControl()
+            coordinator.onCommunicationChanged(true)
+            idle()
+            drainControl()
+            assertStatus(UsbOutputPhase.APPLYING, "direct_usb.interrupted")
+            assertFalse(route.streaming)
+            assertEquals(1, InspectionConnectionShadow.closes)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `closing the route discards a queued ready result before acknowledging release`() {
+        withInspectionRoute(ready = true) { route, drainControl ->
+            route.inspect(SourcePcmFormat(48_000, 16, 2), { true }) { throw AssertionError("obsolete inspection delivered") }
+            drainControl()
+            idle()
+            drainControl()
+            var released = false
+            route.release { released = true }
+            route.close()
+            idle()
+            assertFalse(released)
+            drainControl()
+            idle()
+            assertTrue(released)
+            assertEquals(1, InspectionConnectionShadow.closes)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `disconnect before applying a ready inspection closes the handle and enumerates again`() {
+        withInspectionRoute(ready = true) { route, drainControl ->
+            val decisions = mutableListOf<DirectUsbInspection>()
+            val manager = context.getSystemService(UsbManager::class.java)
+            val device = manager.deviceList.values.single()
+            route.inspect(SourcePcmFormat(48_000, 16, 2), { true }) { decisions += it.getOrThrow() }
+            drainControl()
+            idle() // Schedule the descriptor read for the attached DAC.
+            context.sendBroadcast(Intent(UsbManager.ACTION_USB_DEVICE_DETACHED).putExtra(UsbManager.EXTRA_DEVICE, device))
+            drainControl() // Ready is queued behind the detach broadcast on main.
+            shadowOf(manager).removeUsbDevice(device)
+            idle()
+            drainControl()
+            idle()
+            assertEquals(listOf(DirectUsbInspection.NoDevice), decisions)
+            assertEquals(1, InspectionConnectionShadow.closes)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `disconnect after publishing available revokes the paused host-only DAC`() {
+        withInspectionRoute(ready = true) { route, drainControl ->
+            start(direct = route)
+            loadTrack()
+            requestStrict()
+            repeat(3) { drainControl(); idle() }
+            assertStatus(UsbOutputPhase.AVAILABLE, "direct_usb.available")
+            val manager = context.getSystemService(UsbManager::class.java)
+            val device = manager.deviceList.values.single()
+            shadowOf(manager).removeUsbDevice(device)
+            context.sendBroadcast(Intent(UsbManager.ACTION_USB_DEVICE_DETACHED).putExtra(UsbManager.EXTRA_DEVICE, device))
+            idle()
+            drainControl()
+            idle()
+            assertEquals(UsbOutputPhase.FAILED, status().phase)
+            assertEquals(UsbOutputFailure.DEVICE_DISCONNECTED, status().failure)
+            assertEquals(UsbOutputFailureOrigin.ROUTE_CHANGE, status().failureOrigin)
+            assertEquals(1, InspectionConnectionShadow.closes)
+            assertFalse(player.playWhenReady)
+        }
+    }
+
+    private fun withInspectionRoute(
+        ready: Boolean = false,
+        multipleConfigurations: Boolean = false,
+        test: (AndroidDirectUsbRoute, () -> Unit) -> Unit,
+    ) {
+        val configurationIds = if (multipleConfigurations) listOf(2, 1) else listOf(1)
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678, configurationIds = configurationIds)
         val memory = PreferencesDirectUsbVolumeMemory(context)
         assertTrue(memory.confirmIntroduction())
-        val route = AndroidDirectUsbRoute(context, PreferencesTakeoverMarkerStore(context),
-            DirectUsbVolumeControl(), memory)
-        RevokedDescriptorConnection.closes = 0
-        start(direct = route)
-        loadTrack()
-        requestStrict()
-        assertStatus(UsbOutputPhase.FAILED, "direct_usb.usb_permission_revoked")
-        assertEquals(1, RevokedDescriptorConnection.closes)
-        assertFalse(player.playWhenReady)
+        val control = Executors.newSingleThreadScheduledExecutor()
+        val worker = control.submit<Thread> { Thread.currentThread() }.get(5, TimeUnit.SECONDS)
+        InspectionConnectionShadow.worker = worker
+        InspectionConnectionShadow.closes = 0
+        InspectionConnectionShadow.configurationReads = 0
+        InspectionConnectionShadow.descriptors = if (ready) inspectionDescriptors(multipleConfigurations) else null
+        val route = AndroidDirectUsbRoute(context, PreferencesTakeoverMarkerStore(context), DirectUsbVolumeControl(), memory, control) {
+            assertSame(worker, Thread.currentThread())
+            UsbStreamEngine.SpeedQuery.Answered(UsbBusSpeed.FULL)
+        }
+        // Drain exactly one round of queued I/O at a time, independently of Robolectric's main looper.
+        var resumeWorker = CountDownLatch(1)
+        val initialGate = resumeWorker
+        control.execute { initialGate.await() }
+        try {
+            test(route) {
+                val parked = CountDownLatch(1)
+                val nextGate = CountDownLatch(1)
+                control.execute { parked.countDown(); nextGate.await() }
+                resumeWorker.countDown()
+                resumeWorker = nextGate
+                assertTrue(parked.await(5, TimeUnit.SECONDS))
+            }
+        } finally {
+            route.close()
+            resumeWorker.countDown()
+            control.shutdown()
+            assertTrue(control.awaitTermination(5, TimeUnit.SECONDS))
+        }
+    }
+
+    private fun inspectionDescriptors(multipleConfigurations: Boolean): ByteArray {
+        val jbl = File("../usb-engine/src/test/resources/descriptors/jbl-flip-7-0ecb-2107.hex")
+            .readLines().joinToString("").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        if (!multipleConfigurations) return jbl
+        val device = jbl.copyOfRange(0, 18)
+        device[17] = 2 // bNumConfigurations
+        // Configuration 2 comes first and has only a vendor interface. Only configuration 1 can give Ready.
+        val vendorConfiguration = byteArrayOf(
+            9, 2, 18, 0, 1, 2, 0, 0x80.toByte(), 50,
+            9, 4, 0, 0, 0, 0xff.toByte(), 0, 0, 0,
+        )
+        return device + vendorConfiguration + jbl.copyOfRange(device.size, jbl.size)
     }
 
     @Test
@@ -2854,6 +3402,22 @@ class UsbOutputCoordinatorTest {
         assertEquals(original, restarted.acquire(original.device))
         assertTrue(restarted.finish(allReleased = true))
         assertTrue(context.getSharedPreferences("direct_usb_takeover", Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test
+    fun `a marker is read back with its saved USB configuration`() {
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678)
+        val device = context.getSystemService(UsbManager::class.java).deviceList.values.single()
+        val identity = UsbDeviceIdentity(device.deviceId, device.vendorId, device.productId)
+        val original = TakeoverMarker(identity, -2560, true, controlInterface = 1, configurationValue = 7)
+        assertTrue(PreferencesTakeoverMarkerStore(context).write(original))
+
+        val restarted = PreferencesTakeoverMarkerStore(context)
+        assertEquals(original, restarted.recoveryRecord())
+        assertNull(restarted.acquire(identity, controlInterface = 1, configurationValue = 2))
+        assertEquals(original, restarted.recoveryRecord())
+        assertEquals(original, restarted.acquire(identity, controlInterface = 1, configurationValue = 7))
+        assertTrue(restarted.finish(allReleased = true))
     }
 
     private class FakeDirectRoute : DirectUsbRoute {
@@ -2915,11 +3479,13 @@ class UsbOutputCoordinatorTest {
 
         var deviceListError: IllegalStateException? = null
 
-        override fun inspect(source: SourcePcmFormat): DirectUsbInspection = inspection.also { calls += "inspect" }
+        override fun inspect(source: SourcePcmFormat, isCurrent: () -> Boolean, onDone: (Result<DirectUsbInspection>) -> Unit) {
+            calls += "inspect"
+            onDone(Result.success(inspection))
+        }
 
-        override fun hasUsbAudioDevice(): Boolean {
-            deviceListError?.let { throw it }
-            return usbAudioDevicePresent
+        override fun hasUsbAudioDevice(onDone: (Result<Boolean>) -> Unit) {
+            onDone(deviceListError?.let { Result.failure(it) } ?: Result.success(usbAudioDevicePresent))
         }
 
         override fun requestPermission(forRecovery: Boolean, onResult: (granted: Boolean) -> Unit) {
@@ -2968,13 +3534,17 @@ class UsbOutputCoordinatorTest {
         mixer.profiles[dac.id] = Result.success(listOf(MIXER_48K_16))
     }
 
-    private fun attachUsbHardware(name: String, vendorId: Int, productId: Int) {
+    private fun attachUsbHardware(name: String, vendorId: Int, productId: Int, configurationIds: List<Int> = listOf(1)) {
         val device = Shadow.newInstanceOf(UsbDevice::class.java)
         ReflectionHelpers.setField(device, "mName", name)
         ReflectionHelpers.setField(device, "mVendorId", vendorId)
         ReflectionHelpers.setField(device, "mProductId", productId)
         ReflectionHelpers.setField(device, "mClass", UsbConstants.USB_CLASS_AUDIO)
         ReflectionHelpers.setField(device, "mVersion", "1.10")
+        val configurations = configurationIds.map { id ->
+            Shadow.newInstanceOf(UsbConfiguration::class.java).also { ReflectionHelpers.setField(it, "mId", id) }
+        }
+        ReflectionHelpers.setField(device, "mConfigurations", configurations.toTypedArray())
         shadowOf(context.getSystemService(UsbManager::class.java)).addOrUpdateUsbDevice(device, true)
     }
 
@@ -3168,12 +3738,18 @@ class UsbOutputCoordinatorTest {
         }
 
         /** Keeps ExoPlayer's real state and callback order while recording the commands it receives. */
-        fun recordingPlayer(delegate: ExoPlayer, calls: MutableList<String>, periodIndex: () -> Int? = { null }): ExoPlayer =
+        fun recordingPlayer(
+            delegate: ExoPlayer,
+            calls: MutableList<String>,
+            periodIndex: () -> Int?,
+            playbackState: () -> Int?,
+        ): ExoPlayer =
             Proxy.newProxyInstance(
                 ExoPlayer::class.java.classLoader,
                 arrayOf(ExoPlayer::class.java),
             ) { _, method, arguments ->
                 if (method.name == "getCurrentPeriodIndex") periodIndex()?.let { return@newProxyInstance it }
+                if (method.name == "getPlaybackState") playbackState()?.let { return@newProxyInstance it }
                 when (method.name) {
                     in RECORDED_COMMANDS -> calls += method.name
                     "setPreferredAudioDevice" ->
@@ -3189,11 +3765,33 @@ class UsbOutputCoordinatorTest {
 }
 
 @Implements(UsbDeviceConnection::class)
-class RevokedDescriptorConnection {
-    @Implementation fun getRawDescriptors(): ByteArray = throw SecurityException("USB permission revoked after open")
-    @Implementation fun close() { closes++ }
+class InspectionConnectionShadow {
+    @Implementation
+    fun controlTransfer(type: Int, request: Int, value: Int, index: Int, buffer: ByteArray, length: Int, timeoutMs: Int): Int {
+        assertSame(worker, Thread.currentThread())
+        assertFalse(Thread.currentThread() === Looper.getMainLooper().thread)
+        assertEquals(listOf(0x80, 0x08, 0, 0, 1, 500), listOf(type, request, value, index, length, timeoutMs))
+        configurationReads++
+        buffer[0] = 1
+        return 1
+    }
+
+    @Implementation fun getRawDescriptors(): ByteArray {
+        assertSame(worker, Thread.currentThread())
+        return descriptors ?: throw SecurityException("USB permission revoked after open")
+    }
+
+    @Implementation fun getFileDescriptor(): Int = 17
+
+    @Implementation fun close() {
+        assertSame(worker, Thread.currentThread())
+        closes++
+    }
 
     companion object {
+        lateinit var worker: Thread
+        var descriptors: ByteArray? = null
+        var configurationReads = 0
         var closes = 0
     }
 }

@@ -1,6 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {handle} from '../src/worker.js';
 import {environment} from './database.js';
 
@@ -109,6 +111,81 @@ test('an empty pool makes Stripe retry and the page say so, instead of losing th
   const page = await handle(lookup('cs_test_aaaaaaaaaaaa'), env, now, fetcher);
   assert.equal(page.status, 503);
   assert.deepEqual(await page.json(), {error:'NO_CODES_LEFT'});
+});
+
+test('an earlier full refund or dispute blocks both fulfillment paths and leaves the pool available', async t => {
+  for (const type of ['charge.refunded', 'charge.dispute.created']) {
+    const order = session('cs_test_revokedorder');
+    const {env, fetcher} = setup({codes:0, stripe:{[order.id]:order}});
+    t.after(() => env.DB.close());
+    const reversed = {payment_intent:order.payment_intent, refunded:true};
+    assert.equal((await handle(event(type, reversed), env, now)).status, 200);
+
+    env.DB.prepare('INSERT INTO activation_codes(key_id, serial, code) VALUES(?,?,?)').bind(1, 1, code(1)).run();
+    const checkout = () => handle(event('checkout.session.async_payment_succeeded', order), env, now);
+    if (type === 'charge.refunded') assert.equal((await checkout()).status, 200);
+    const page = await handle(lookup(order.id), env, now, fetcher);
+    assert.equal(page.status, 410);
+    assert.deepEqual(await page.json(), {error:'REVOKED'});
+    if (type === 'charge.dispute.created') assert.equal((await checkout()).status, 200);
+    assert.equal(orders(env)[0].order_id, null);
+
+    const unrelated = session('cs_test_unrelatedorder');
+    assert.equal((await handle(event('checkout.session.completed', unrelated), env, now)).status, 200);
+    assert.equal(orders(env)[0].order_id, unrelated.id);
+  }
+});
+
+test('a paid session without a known payment intent cannot take a new code', async t => {
+  for (const paymentIntent of [null, ['pi_testunusable']]) {
+    const order = session('cs_test_nointentorder', {payment_intent:paymentIntent});
+    const {env, fetcher} = setup({stripe:{[order.id]:order}});
+    t.after(() => env.DB.close());
+
+    assert.equal((await handle(event('checkout.session.completed', order), env, now)).status, 503);
+    assert.equal((await handle(lookup(order.id), env, now, fetcher)).status, 503);
+    assert.ok(orders(env).every(row => row.order_id === null));
+  }
+});
+
+test('an older assignment with no payment id keeps its code and learns its revocation', async t => {
+  const order = session('cs_test_legacyorder');
+  const {env, fetcher} = setup({stripe:{[order.id]:order}});
+  t.after(() => env.DB.close());
+  env.DB.prepare('UPDATE activation_codes SET order_id=?, assigned_at=? WHERE serial=1')
+    .bind(order.id, now - 1000).run();
+  await handle(event('charge.refunded', {payment_intent:order.payment_intent, refunded:true}), env, now);
+  await handle(event('charge.dispute.created', {payment_intent:order.payment_intent}), env, now + 1000);
+
+  assert.equal((await handle(lookup(order.id), env, now, fetcher)).status, 410);
+  assert.deepEqual(orders(env)[0], {
+    serial:1, order_id:order.id, payment_intent:order.payment_intent, revoke_reason:'refund',
+  });
+  assert.equal(orders(env)[1].order_id, null);
+});
+
+test('the migration preserves payment revocations without turning leaked codes into revoked payments', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const apply = name => db.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+  apply('0003_activation.sql');
+  const insert = db.prepare(`INSERT INTO activation_codes
+    (key_id, serial, code, payment_intent, revoked_at, revoke_reason) VALUES (1, ?, ?, ?, ?, ?)`);
+  insert.run(1, code(1), 'pi_existingrefund', now, 'refund');
+  insert.run(2, code(2), 'pi_existingrefund', now + 1000, 'dispute');
+  insert.run(3, code(3), 'pi_leakedcodeonly', now, 'leak');
+  insert.run(4, code(4), 'pi_existingrefund', null, null);
+  db.prepare('UPDATE activation_codes SET order_id=?, assigned_at=? WHERE serial=4')
+    .run('cs_test_legacyduplicate', now + 2000);
+
+  apply('0004_activation_payment_revocations.sql');
+  assert.deepEqual(db.prepare('SELECT * FROM activation_payment_revocations').all().map(row => ({...row})), [
+    {payment_intent:'pi_existingrefund', revoked_at:now, revoke_reason:'refund'},
+  ]);
+  assert.equal(db.prepare('SELECT revoke_reason FROM activation_codes WHERE serial=3').get().revoke_reason, 'leak');
+  assert.deepEqual({...db.prepare('SELECT revoked_at, revoke_reason FROM activation_codes WHERE serial=4').get()}, {
+    revoked_at:now, revoke_reason:'refund',
+  });
 });
 
 test('sales stay closed until opened, and requests are checked before anything is read', async t => {

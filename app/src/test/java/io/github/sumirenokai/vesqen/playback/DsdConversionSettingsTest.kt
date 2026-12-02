@@ -6,8 +6,13 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import io.github.sumirenokai.vesqen.library.AudioTrack
@@ -113,45 +118,68 @@ class DsdConversionSettingsTest {
     }
 
     /**
-     * #356 review: on repeat, a track opens again after earlier changes while its queue item still
-     * carries the key of the change that once re-created it. A later change back to those settings
-     * must still re-create it. Paused, with seeks between the tracks: Media3 reuses a track it has
-     * opened, so each opens exactly when counted here.
+     * #356: on repeat, a source opens with the current settings while its item retains the cache
+     * key of an earlier change. Each subsequent settings change must still reopen that source.
      */
     @Test
     fun `a change reaches the next track even when its item kept the key of an earlier change`() {
-        val opened = CopyOnWriteArrayList<DsdConversion>()
         val current = AtomicReference(DsdConversion())
         val created = ExoPlayer.Builder(context, VesqenAudioRenderersFactory(context, AudioTrackAudioOutputProvider.Builder(context).build()))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(context, VesqenExtractorsFactory { current.get().also(opened::add) }))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(context, VesqenExtractorsFactory { current.get() }))
             .build()
         player = created
-        created.setMediaItems(listOf(dsdItem("1"), dsdItem("2")))
+        val a = dsdItem("1")
+        val b = dsdItem("2")
+        val aUri = requireNotNull(a.localConfiguration).uri
+        val bUri = requireNotNull(b.localConfiguration).uri
+        val loaded = mutableListOf<Pair<Uri, String?>>()
+        created.addAnalyticsListener(object : AnalyticsListener {
+            @Suppress("OVERRIDE_DEPRECATION")
+            override fun onLoadCompleted(
+                eventTime: AnalyticsListener.EventTime,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData,
+            ) {
+                loaded += loadEventInfo.dataSpec.uri to loadEventInfo.dataSpec.key
+            }
+        })
+        created.setMediaItems(listOf(a, b))
         created.repeatMode = ExoPlayer.REPEAT_MODE_ALL
         created.prepare()
+
+        // Short repeat periods can open several copies before the test thread runs (#406).
+        runUntil("A ready and B prefetched") {
+            created.playbackState == ExoPlayer.STATE_READY && (bUri to null) in loaded
+        }
         val multiple = DsdConversion(DsdOutputRateMode.MULTIPLE)
-        // A is current and B open next. Changing the rate re-creates B, which keeps that change's key.
-        runUntil("A and B open") { opened.size == 2 }
         current.set(multiple)
         created.reopenUpcomingDsd(generation = 1)
-        runUntil("B open again") { opened.size == 3 }
-        // B is current and A opens for the next pass; changing back re-creates A.
+        val firstKey = "vesqen-dsd:1"
+        runUntil("B loaded for generation 1") { (bUri to firstKey) in loaded }
+
         created.seekTo(1, 0)
-        runUntil("A open after B") { opened.size == 4 }
+        runUntil("B ready") {
+            created.currentMediaItemIndex == 1 && created.playbackState == ExoPlayer.STATE_READY
+        }
         current.set(DsdConversion())
         created.reopenUpcomingDsd(generation = 2)
-        runUntil("A open again") { opened.size == 5 }
-        // A is current again and B opens with the defaults, its item still keyed for the earlier change.
+        runUntil("A loaded for generation 2") { (aUri to "vesqen-dsd:2") in loaded }
+
+        val previousBLoads = loaded.count { it == (bUri to firstKey) }
         created.seekTo(0, 0)
-        runUntil("B open after A") { opened.size == 6 }
-        assertEquals(DsdConversion(), opened.last())
-        // Changing to the settings of that old key must still re-create B.
+        runUntil("B loaded again with its earlier key") {
+            loaded.count { it == (bUri to firstKey) } > previousBLoads
+        }
+        assertEquals(firstKey, created.getMediaItemAt(1).localConfiguration?.customCacheKey)
+
         current.set(multiple)
         created.reopenUpcomingDsd(generation = 3)
         created.seekTo(1, 0)
-        // B's own tracks, once it is the current item and ready; the renderer's format can still be A's.
-        runUntil("B ready") {
-            created.currentMediaItemIndex == 1 && created.playbackState == ExoPlayer.STATE_READY && !created.currentTracks.isEmpty
+        // B's own tracks report its output rate; the renderer may still expose A's format.
+        runUntil("B ready for generation 3") {
+            (bUri to "vesqen-dsd:3") in loaded &&
+                created.currentMediaItemIndex == 1 && created.playbackState == ExoPlayer.STATE_READY &&
+                !created.currentTracks.isEmpty
         }
         assertEquals(176_400, created.currentTracks.groups.single().getTrackFormat(0).sampleRate)
     }
@@ -224,13 +252,18 @@ class DsdConversionSettingsTest {
         assertEquals("vesqen-dsd:1", created.getMediaItemAt(1).localConfiguration?.customCacheKey)
         assertEquals(null, created.getMediaItemAt(2).localConfiguration?.customCacheKey)
         assertEquals(null, created.getMediaItemAt(3).localConfiguration?.customCacheKey)
-        created.play()
-        for (index in listOf(1, 2)) {
-            runUntil("DSD item ${index + 1} ready") {
-                created.currentMediaItemIndex == index && created.playbackState == ExoPlayer.STATE_READY && !created.currentTracks.isEmpty
+        // Short tracks can start and end between two polls of the main looper (#406).
+        val ratesByIndex = mutableMapOf<Int, Int>()
+        created.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                val rate = tracks.groups.singleOrNull()?.getTrackFormat(0)?.sampleRate ?: return
+                ratesByIndex.putIfAbsent(created.currentMediaItemIndex, rate)
             }
-            assertEquals(176_400, created.currentTracks.groups.single().getTrackFormat(0).sampleRate)
-        }
+        })
+        created.play()
+        runUntil("selected formats for both upcoming DSD items") { ratesByIndex.keys.containsAll(listOf(1, 2)) }
+        assertEquals(176_400, ratesByIndex[1])
+        assertEquals(176_400, ratesByIndex[2])
     }
 
     private fun wavItem(id: String): MediaItem {

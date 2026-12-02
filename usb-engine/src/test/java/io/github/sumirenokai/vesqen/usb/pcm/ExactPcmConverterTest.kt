@@ -148,6 +148,11 @@ class ExactPcmConverterTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
+    fun `a channel count of zero is rejected at construction`() {
+        ExactPcmConverter(UsbPcmEncoding.INT16, 0, sourceBits = 16, bitResolution = 16, subslotBytes = 2)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun `a resolution larger than the subslot is rejected`() {
         ExactPcmConverter(UsbPcmEncoding.INT16, 2, sourceBits = 16, bitResolution = 24, subslotBytes = 2)
     }

@@ -3,10 +3,12 @@ package io.github.sumirenokai.vesqen.ui
 import android.app.Application
 import android.database.sqlite.SQLiteException
 import android.net.Uri
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.session.SessionResult
@@ -38,6 +40,7 @@ import io.github.sumirenokai.vesqen.playback.PlaybackHistoryUpdate
 import io.github.sumirenokai.vesqen.playback.PlaybackSnapshot
 import io.github.sumirenokai.vesqen.playback.UsbOutputStatus
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
+import io.github.sumirenokai.vesqen.ui.screens.LibraryProjections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,6 +104,7 @@ internal data class LyricsImportTarget(
 data class LyricsImportNotice(val id: Long, val trackId: Long, val result: LyricsImportResult)
 
 class VesqenViewModel(application: Application) : AndroidViewModel(application) {
+    internal val libraryProjections = LibraryProjections()
     private val catalog: LibraryCatalog =
         (application as VesqenApplication).let { app ->
             AndroidLibraryCatalog(app, app.libraryCatalogStore, storageScan = app.storageScan)
@@ -132,6 +136,13 @@ class VesqenViewModel(application: Application) : AndroidViewModel(application) 
         ),
     )
         private set
+
+    // The shell reads stable playback facts. Now passes the periodic cursor to its position controls.
+    internal val shellState = derivedStateOf(structuralEqualityPolicy()) {
+        val state = uiState
+        state.copy(playback = state.playback.copy(positionMs = 0L))
+    }
+    internal val focusedPlaybackPosition = derivedStateOf(structuralEqualityPolicy()) { uiState.playback.positionMs }
 
     init {
         (application as? VesqenApplication)?.let { vesqenApplication ->

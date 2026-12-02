@@ -81,9 +81,9 @@ private fun UsbOutputStatus.userInitiatedAttempt(): Boolean = when (failureOrigi
 /** #245: another DAC does not undo the setting, and the reason already says how to retry. */
 internal fun UsbOutputFailure.dialogAddsGenericAdvice(): Boolean = this != UsbOutputFailure.MIXER_CLEAR_FAILED
 
-/** A confirmation that lapsed or could not be saved is no fault of the DAC; its reason asks for playback again. */
+/** These reasons already explain the action that allows playback to resume. */
 internal fun UsbOutputStatus.dialogAddsGenericAdvice(): Boolean =
-    failure?.dialogAddsGenericAdvice() == true && decisionCode !in CONFIRMATION_FAILURES
+    failure?.dialogAddsGenericAdvice() == true && decisionCode !in FAILURES_WITH_RECOVERY_INSTRUCTIONS
 
 /**
  * #249: a DSD file stops either strict path whatever DAC is connected, until DoP exists, so its advice
@@ -94,9 +94,10 @@ internal val UsbOutputStatus.stoppedForDsd: Boolean
 
 private const val DIRECT_DSD_CODE = "direct_usb.source_dsd"
 
-private val CONFIRMATION_FAILURES = setOf(
+private val FAILURES_WITH_RECOVERY_INSTRUCTIONS = setOf(
     "direct_usb.introduction_confirmation_failed",
     "direct_usb.fixed_volume_confirmation_failed",
+    "direct_usb.recovery_reconnect",
 )
 
 /** The app shell owns feedback, including failures started from Library or the mini-player. */

@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbConfiguration
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -43,9 +44,12 @@ import io.github.sumirenokai.vesqen.usb.session.TakeoverMarkerStore
 import io.github.sumirenokai.vesqen.usb.session.CleanupRecord
 import io.github.sumirenokai.vesqen.usb.session.UsbTakeoverRecovery
 import io.github.sumirenokai.vesqen.usb.session.UsbPlaybackVolume
+import io.github.sumirenokai.vesqen.usb.session.activeUsbConfiguration
+import io.github.sumirenokai.vesqen.usb.session.legacyRecoveryFallback
 import io.github.sumirenokai.vesqen.usb.session.playbackVolume
 import io.github.sumirenokai.vesqen.usb.session.UsbDeviceIdentity
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 
 /** What strict mode found when it looked at Vesqen's own USB path for a source (M7-4). */
 internal sealed interface DirectUsbInspection {
@@ -242,14 +246,15 @@ internal interface DirectUsbRoute {
     /** User discontinuities invalidate even output-created notifications still queued on the main thread. */
     fun invalidateOutput() = Unit
 
-    fun inspect(source: SourcePcmFormat): DirectUsbInspection
+    /** Probe on usb-control. Only a current request may install a connection or notify [onDone] on main. */
+    fun inspect(source: SourcePcmFormat, isCurrent: () -> Boolean, onDone: (Result<DirectUsbInspection>) -> Unit)
 
     fun confirmIntroduction(expected: UsbDeviceIdentity): Boolean = false
 
     fun confirmFixedVolume(expected: UsbDeviceIdentity): Boolean = false
 
     /** USB Host lists an audio-class device, whether or not Android has an audio route for it (#293). */
-    fun hasUsbAudioDevice(): Boolean
+    fun hasUsbAudioDevice(onDone: (Result<Boolean>) -> Unit)
 
     /** While streaming, what Chain shows about the own output. Any thread. */
     fun readings(): DirectUsbReadings? = null
@@ -324,13 +329,15 @@ internal class AndroidDirectUsbRoute(
     private val markers: TakeoverMarkerStore,
     private val volumes: DirectUsbVolumeControl,
     private val volumeMemory: DirectUsbVolumeMemory,
+    private val control: ScheduledExecutorService = sharedControl,
+    private val busSpeed: (Int) -> UsbStreamEngine.SpeedQuery = { UsbStreamEngine.busSpeed(it) },
 ) : DirectUsbRoute {
     private val appContext = context.applicationContext
     private val usbManager = appContext.getSystemService(UsbManager::class.java)
     private val main = Handler(Looper.getMainLooper())
 
     private class Prepared(
-        val device: UsbDevice, val connection: UsbDeviceConnection, val function: UacFunction,
+        val device: UsbDevice, val connection: UsbDeviceConnection, val configuration: UsbConfiguration, val function: UacFunction,
         @Volatile var plan: StreamingPlan, val speed: UsbBusSpeed, val source: SourcePcmFormat,
     )
 
@@ -338,11 +345,17 @@ internal class AndroidDirectUsbRoute(
     private var failureDetails: Pair<DirectUsbFailure, DirectUsbDetails>? = null
 
     private val releases = PendingUsbReleases()
+    // Unclaimed handles also finish before release acknowledges, but never require takeover recovery.
+    private val inspectionHandles = PendingUsbReleases()
     private var recovering = false
     private val recoveryCallbacks = mutableListOf<(DirectUsbRecoveryResult) -> Unit>()
     @Volatile override var lastCleanup: CleanupRecord? = null
         private set
+    // Main thread owns the installed handle and both generations. A new connection belongs to the worker until accepted.
     private var prepared: Prepared? = null
+    private var onPreparedDetach: (() -> Unit)? = null
+    private var inspectionGeneration = 0L
+    private var topologyGeneration = 0L
     @Volatile
     private var session: DirectUsbSession? = null
 
@@ -395,12 +408,26 @@ internal class AndroidDirectUsbRoute(
         }
     }
 
-    private val detachReceiver = object : BroadcastReceiver() {
+    private val topologyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val detached = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
-            if (detached.deviceId == prepared?.device?.deviceId) {
+            val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java) ?: return
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED) {
+                val identity = device.identity()
+                control.execute { markers.onDeviceDetached(identity) }
+            }
+            if (device.deviceId != prepared?.device?.deviceId && !device.isUsbAudioDevice()) return
+            topologyGeneration++
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED && device.deviceId == prepared?.device?.deviceId) {
                 volumeMemory.forgetConnection()
-                session?.onDeviceDetached()
+                val current = session
+                if (current != null) {
+                    prepared = null // The session owns cleanup. A reconnect cannot reuse its old handle.
+                    current.onDeviceDetached()
+                } else {
+                    val notify = onPreparedDetach
+                    releaseOutput()
+                    notify?.invoke()
+                }
             }
         }
     }
@@ -409,8 +436,8 @@ internal class AndroidDirectUsbRoute(
         ContextCompat.registerReceiver(appContext, permissionReceiver, IntentFilter(ACTION_PERMISSION), ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(
             appContext,
-            detachReceiver,
-            IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED),
+            topologyReceiver,
+            IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED).apply { addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         volumes.attach(volumeSetter)
@@ -483,59 +510,131 @@ internal class AndroidDirectUsbRoute(
         }
         val connection = usbManager.openDevice(device)
             ?: return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.open_failed")
-        val parsed = try {
-            connection.rawDescriptors?.let(UacDescriptorParser::parse)
-        } catch (_: SecurityException) {
-            connection.close()
-            return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.permission_required")
-        } catch (_: IllegalStateException) {
-            connection.close()
-            return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed")
-        }
-        if (parsed !is UacParseResult.Parsed) {
-            connection.close()
-            return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.descriptors_refused")
-        }
-        val record = UsbTakeoverRecovery(marker.device, AndroidUsbLink(device, connection), parsed.topology.functions, markers).recover()
-        return record.toRecoveryResult()
-    }
-
-    override fun hasUsbAudioDevice(): Boolean = usbManager.deviceList.values.any(UsbDevice::isUsbAudioDevice)
-
-    override fun inspect(source: SourcePcmFormat): DirectUsbInspection {
-        val devices = usbManager.deviceList.values.filter(UsbDevice::isUsbAudioDevice)
-        val device = when (devices.size) {
-            0 -> return DirectUsbInspection.NoDevice
-            1 -> devices.single()
-            else -> return DirectUsbInspection.SeveralDevices
-        }
-        if (!volumeMemory.introductionConfirmed()) return DirectUsbInspection.IntroductionNeeded(device.displayName(), device.identity())
-        if (!usbManager.hasPermission(device)) return DirectUsbInspection.PermissionNeeded(device.displayName())
-        val held = prepared
-        if (held != null && streaming && held.device.deviceId == device.deviceId && held.plan.carries(source)) {
-            return DirectUsbInspection.Ready(device.displayName(), held.plan)
-        }
-        release()
-        val name = device.displayName()
-        val connection = usbManager.openDevice(device) ?: return DirectUsbInspection.Refused("open_failed", deviceName = name)
+        var recoveryOwnsConnection = false
         try {
-            return inspectConnection(source, device, name, connection)
+            val unidentified = if (marker.configurationValue == null) {
+                DirectUsbFailure.Reason.RECOVERY_RECONNECT.decisionCode()
+            } else {
+                "direct_usb.descriptors_refused"
+            }
+            val parsed = connection.rawDescriptors?.let(UacDescriptorParser::parse)
+            val topology = (parsed as? UacParseResult.Parsed)?.topology
+                ?: return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, unidentified)
+            val fallback = device.legacyRecoveryFallback(topology, marker)
+            val configuration = device.activeUsbConfiguration(connection, fallback)
+            val active = configuration?.let { topology.forConfiguration(it.id) }
+            if (configuration == null || active == null) {
+                return DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, unidentified)
+            }
+            val link = AndroidUsbLink(device, connection, configuration, legacyRecoveryFallback = fallback)
+            recoveryOwnsConnection = true
+            val result = UsbTakeoverRecovery(marker.device, link, active.functions, markers, legacyFunctions = topology.functions)
+                .recover().toRecoveryResult()
+            // The exclusively numbered function can still be inactive. A refused claim keeps its
+            // exact cleanup evidence and lets the listener know how to retire the old connection.
+            return if (marker.configurationValue == null && result.code == DirectUsbFailure.Reason.USB_TRANSFER_FAILED.decisionCode()) {
+                result.copy(code = DirectUsbFailure.Reason.RECOVERY_RECONNECT.decisionCode())
+            } else result
         } finally {
-            if (prepared?.connection !== connection) connection.close()
+            if (!recoveryOwnsConnection) connection.close()
         }
     }
 
-    private fun inspectConnection(source: SourcePcmFormat, device: UsbDevice, name: String, connection: UsbDeviceConnection): DirectUsbInspection {
-        val parsed = connection.rawDescriptors?.let(UacDescriptorParser::parse)
-        if (parsed !is UacParseResult.Parsed) {
-            return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
+    private fun <T> probeOnControl(probe: () -> T, onMain: (Result<T>) -> Unit) {
+        control.execute {
+            val result = try {
+                Result.success(probe())
+            } catch (revoked: SecurityException) {
+                Result.failure(revoked)
+            } catch (unavailable: IllegalStateException) {
+                Result.failure(unavailable)
+            }
+            main.post { onMain(result) }
         }
-        val speed = UsbStreamEngine.busSpeed(connection.fileDescriptor)
+    }
+
+    override fun hasUsbAudioDevice(onDone: (Result<Boolean>) -> Unit) =
+        probeOnControl({ usbManager.deviceList.values.any(UsbDevice::isUsbAudioDevice) }, onDone)
+
+    override fun inspect(source: SourcePcmFormat, isCurrent: () -> Boolean, onDone: (Result<DirectUsbInspection>) -> Unit) {
+        val generation = ++inspectionGeneration
+        val topology = topologyGeneration
+
+        // Android can deliver an attach/detach after enumeration, even while the worker is reading
+        // descriptors. Enumerate again for a live request; obsolete requests only return their handle.
+        fun accept(candidate: Prepared? = null): Boolean {
+            val current = generation == inspectionGeneration && isCurrent()
+            if (current && topology == topologyGeneration) return true
+            candidate?.let(::closeUnclaimed)
+            if (current) inspect(source, isCurrent, onDone)
+            return false
+        }
+
+        probeOnControl({
+            val devices = usbManager.deviceList.values.filter(UsbDevice::isUsbAudioDevice)
+            val device = devices.singleOrNull()
+            val decision = when {
+                devices.isEmpty() -> DirectUsbInspection.NoDevice
+                device == null -> DirectUsbInspection.SeveralDevices
+                !volumeMemory.introductionConfirmed() -> DirectUsbInspection.IntroductionNeeded(device.displayName(), device.identity())
+                !usbManager.hasPermission(device) -> DirectUsbInspection.PermissionNeeded(device.displayName())
+                else -> null
+            }
+            device to decision
+        }) { found ->
+            if (!accept()) return@probeOnControl
+            val (device, decision) = found.getOrElse { return@probeOnControl onDone(Result.failure(it)) }
+            if (decision != null) return@probeOnControl onDone(Result.success(decision))
+            checkNotNull(device)
+            val held = prepared
+            if (held != null && streaming && held.device.identity() == device.identity() && held.plan.carries(source)) {
+                return@probeOnControl onDone(Result.success(DirectUsbInspection.Ready(device.displayName(), held.plan)))
+            }
+            releaseOutput()
+            var candidate: Prepared? = null
+            inspectionHandles.begin()
+            probeOnControl({
+                val name = device.displayName()
+                val connection = usbManager.openDevice(device)
+                if (connection == null) DirectUsbInspection.Refused("open_failed", deviceName = name) else try {
+                    inspectConnection(source, device, name, connection) { candidate = it }
+                } finally {
+                    if (candidate == null) connection.close()
+                }
+            }) { result ->
+                try {
+                    if (accept(candidate)) {
+                        prepared = candidate
+                        if (candidate != null) onPreparedDetach = {
+                            if (generation == inspectionGeneration && isCurrent()) {
+                                listener?.onFailed(DirectUsbFailure(DirectUsbFailure.Reason.DEVICE_DISCONNECTED, "the device was detached"))
+                            }
+                        }
+                        onDone(result)
+                    }
+                } finally {
+                    inspectionHandles.complete(DirectUsbReleaseResult.RELEASED)
+                }
+            }
+        }
+    }
+
+    private fun inspectConnection(
+        source: SourcePcmFormat, device: UsbDevice, name: String, connection: UsbDeviceConnection,
+        onPrepared: (Prepared) -> Unit,
+    ): DirectUsbInspection {
+        val parsed = connection.rawDescriptors?.let(UacDescriptorParser::parse) as? UacParseResult.Parsed
+            ?: return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
+        val configuration = device.activeUsbConfiguration(connection)
+            ?: return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
+        val active = parsed.topology.forConfiguration(configuration.id)
+            ?: return DirectUsbInspection.Refused("descriptors_refused", deviceName = name)
+        val speed = busSpeed(connection.fileDescriptor)
         val refusals = mutableListOf<StreamingRefusal>()
         // The deepest depth the device offers at this rate: tracks of other depths then share the
         // DAC's setting, 16-bit samples gaining zeros below them (#65).
         for (bits in WIRE_DEPTHS.filter { it >= source.bitDepth }) {
-            when (val preflight = StreamPreflight.run(parsed.topology, speed, source.sampleRateHz, bits)) {
+            when (val preflight = StreamPreflight.run(active, speed, source.sampleRateHz, bits)) {
                 is StreamPreflight.Ready -> {
                     // The settings the own output streams through are stereo, so a known mono or
                     // multichannel source is refused here, before anything is claimed (#295).
@@ -553,7 +652,7 @@ internal class AndroidDirectUsbRoute(
                         UsbPlaybackVolume.Fixed -> identity.takeUnless(volumeMemory::fixedVolumeConfirmed)
                         is UsbPlaybackVolume.Master -> null
                     }
-                    prepared = Prepared(device, connection, preflight.function, preflight.plan, preflight.speed, source)
+                    onPrepared(Prepared(device, connection, configuration, preflight.function, preflight.plan, preflight.speed, source))
                     return DirectUsbInspection.Ready(name, preflight.plan, needsConsent)
                 }
                 StreamPreflight.NoPlaybackFunction ->
@@ -563,7 +662,7 @@ internal class AndroidDirectUsbRoute(
                 is StreamPreflight.Refused -> refusals += preflight.reason
             }
         }
-        return directRefusal(parsed.topology, refusals, source).copy(deviceName = name)
+        return directRefusal(active, refusals, source).copy(deviceName = name)
     }
 
     override fun requestPermission(forRecovery: Boolean, onResult: (granted: Boolean) -> Unit) {
@@ -620,7 +719,7 @@ internal class AndroidDirectUsbRoute(
         next = DirectUsbSession(
             device = identity,
             link = AndroidUsbLink(
-                target.device, target.connection,
+                target.device, target.connection, target.configuration,
                 permission = { usbManager.hasPermission(target.device) },
                 connectionPresent = { usbManager.deviceList.values.any { it.deviceId == target.device.deviceId } },
             ),
@@ -643,6 +742,7 @@ internal class AndroidDirectUsbRoute(
             },
         )
         session = next
+        onPreparedDetach = null // From now on the session reports detach and owns the connection.
         next.takeOver(target.plan, volumeMemory.startVolume(identity), volumeMemory.fixedVolumeConfirmed(identity)) { result ->
             main.post {
                 if (session !== next) return@post
@@ -759,6 +859,23 @@ internal class AndroidDirectUsbRoute(
     }
 
     override fun release(onReleased: ((DirectUsbReleaseResult) -> Unit)?) {
+        inspectionGeneration++
+        releaseOutput()
+        if (onReleased != null) releases.await { sessionResult ->
+            inspectionHandles.await { handles ->
+                onReleased(if (handles == DirectUsbReleaseResult.CLEANUP_FAILED) handles else sessionResult)
+            }
+        }
+    }
+
+    private fun closeUnclaimed(held: Prepared) {
+        inspectionHandles.begin()
+        probeOnControl(held.connection::close) { result ->
+            inspectionHandles.complete(if (result.isSuccess) DirectUsbReleaseResult.RELEASED else DirectUsbReleaseResult.CLEANUP_FAILED)
+        }
+    }
+
+    private fun releaseOutput() {
         streamingFacts = null
         volumeWaiting = null
         volumes.publish(null)
@@ -768,6 +885,7 @@ internal class AndroidDirectUsbRoute(
         session = null
         val held = prepared
         prepared = null
+        onPreparedDetach = null
         if (current != null) {
             releases.begin()
             current.release { cleanup ->
@@ -781,24 +899,23 @@ internal class AndroidDirectUsbRoute(
                     listener?.onReleased(cleanup)
                 }
             }
-        } else {
-            held?.connection?.close()
+        } else if (held != null) {
+            closeUnclaimed(held)
         }
-        onReleased?.let(releases::await)
     }
 
     override fun close() {
         release()
         volumes.detach(volumeSetter)
         runCatching { appContext.unregisterReceiver(permissionReceiver) }
-        runCatching { appContext.unregisterReceiver(detachReceiver) }
+        runCatching { appContext.unregisterReceiver(topologyReceiver) }
     }
 
     private fun UsbDevice.displayName(): String = productName?.takeIf(String::isNotBlank) ?: "USB audio $deviceId"
 
     private companion object {
         // Cleanup retries must survive PlaybackService destruction. The executor starts on first use.
-        val control = Executors.newSingleThreadScheduledExecutor { Thread(it, "usb-control") }
+        val sharedControl = Executors.newSingleThreadScheduledExecutor { Thread(it, "usb-control") }
         const val ACTION_PERMISSION = "io.github.sumirenokai.vesqen.playback.USB_PERMISSION"
 
         val WIRE_DEPTHS = listOf(32, 24, 16)
@@ -833,6 +950,7 @@ internal class PreferencesTakeoverMarkerStore(context: Context) : TakeoverMarker
             mutedBefore = if (preferences.contains(MUTED_BEFORE)) preferences.getBoolean(MUTED_BEFORE, false) else null,
             controlInterface = if (preferences.contains(CONTROL_INTERFACE)) preferences.getInt(CONTROL_INTERFACE, -1) else null,
             volumeUnitId = if (preferences.contains(VOLUME_UNIT_ID)) preferences.getInt(VOLUME_UNIT_ID, -1) else null,
+            configurationValue = if (preferences.contains(CONFIGURATION_VALUE)) preferences.getInt(CONFIGURATION_VALUE, -1) else null,
         )
     }
 
@@ -844,6 +962,7 @@ internal class PreferencesTakeoverMarkerStore(context: Context) : TakeoverMarker
         marker.mutedBefore?.let { putBoolean(MUTED_BEFORE, it) } ?: remove(MUTED_BEFORE)
         marker.controlInterface?.let { putInt(CONTROL_INTERFACE, it) } ?: remove(CONTROL_INTERFACE)
         marker.volumeUnitId?.let { putInt(VOLUME_UNIT_ID, it) } ?: remove(VOLUME_UNIT_ID)
+        marker.configurationValue?.let { putInt(CONFIGURATION_VALUE, it) } ?: remove(CONFIGURATION_VALUE)
     }.commit()
 
     override fun clear() = preferences.edit().clear().commit()
@@ -856,6 +975,7 @@ internal class PreferencesTakeoverMarkerStore(context: Context) : TakeoverMarker
         const val MUTED_BEFORE = "muted_before"
         const val CONTROL_INTERFACE = "control_interface"
         const val VOLUME_UNIT_ID = "volume_unit_id"
+        const val CONFIGURATION_VALUE = "configuration_value"
     }
 }
 
@@ -880,6 +1000,7 @@ internal fun DirectUsbFailure.toStrictFailure(): Pair<UsbOutputFailure, String> 
     DirectUsbFailure.Reason.SAMPLE_RATE_READBACK_MISMATCH,
     DirectUsbFailure.Reason.USB_ENGINE_UNAVAILABLE,
     DirectUsbFailure.Reason.USB_TRANSFER_FAILED,
+    DirectUsbFailure.Reason.RECOVERY_RECONNECT,
     DirectUsbFailure.Reason.FEEDBACK_TIMEOUT,
     DirectUsbFailure.Reason.FEEDBACK_OUT_OF_RANGE,
     DirectUsbFailure.Reason.USB_PERMISSION_REVOKED,

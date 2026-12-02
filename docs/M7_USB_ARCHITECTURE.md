@@ -1,6 +1,6 @@
 # M7 架构设计：Vesqen 自有 USB 输出
 
-2026-11-02 首版，同日按[架构审查](M7_USB_ARCHITECTURE_REVIEW.md)和[二次审查](M7_USB_ARCHITECTURE_REVIEW_2.md)修订。阶段、决定和验收见 [M7 开发清单](M7_IMPLEMENTATION_PLAN.md)，范围以 [PRD 的 M7 章节](PRD.md) 为准。本文是开工前的设计，目前没有对应代码。标为"待实测"的内容由捕获测试、M7-1 和 M7-2 验证；实测结论与本文不符时，先更新本文，再继续实现。
+2026-11-02 首版，同日按[架构审查](M7_USB_ARCHITECTURE_REVIEW.md)和[二次审查](M7_USB_ARCHITECTURE_REVIEW_2.md)修订。阶段、决定和验收见 [M7 开发清单](M7_IMPLEMENTATION_PLAN.md)，范围以 [PRD 的 M7 章节](PRD.md) 为准。自有 USB 输出已在 `:usb-engine` 和 `:app` 中实现。各阶段的实测范围见 [M7 设备验收](M7_DEVICE_ACCEPTANCE.md)。
 
 ## 设计约束
 
@@ -56,7 +56,7 @@ flowchart TD
 | `UsbOutputStrategyResolver` | `:app`，修改 | 纯策略判断。结果增加路径：官方通道或自有输出。 |
 | `UsbOutputCoordinator` | `:app`，修改 | 模式、generation、统一判定、状态发布和失败关闭。自有路径的细节委托给 `DirectUsbSession`，不继续把逻辑堆入这个类。修改前先补单元测试（M7-0）。 |
 | `DirectUsbAudioOutput` | `:app`，新增 | 实现 Media3 的 `AudioOutput`。 |
-| `ExactPcmConverter` | `:app`，新增 | 转换和校验。官方路径的修复（#71 2026-10-23）也使用它。 |
+| `ExactPcmConverter` | `:usb-engine` 的 `usb/pcm` 包 | 自有输出对 PCM 样本做精确转换和校验。 |
 | `UsbAttachActivity` | `:app`，新增 | 接收系统的 USB 插入事件（D8），不显示界面。 |
 | `UacDescriptorParser` | `:usb-engine`，新增 | 把原始描述符解析为静态能力 `UsbAudioTopology`。纯函数，不依赖 Android。 |
 | `UacControlClient` | `:usb-engine`，新增 | UAC1 和 UAC2 各自的时钟、音量控制请求，带边界检查和超时。经小型接口访问 USB，可以用假实现测试。 |
@@ -207,7 +207,7 @@ M7-4 的第一步只接入自有输出，全部放在构建开关 `vesqen.direct
 ### 4b 的实现（2026-11-11）
 
 - 启动恢复与接管共用应用级标记和 USB 控制执行器。旧服务仍持有原生资源时，恢复等待其清理完成；完成之前不重建系统或官方输出。恢复只重绑音频接口和恢复保存的硬件设置，不创建音频流。
-- 同一次连接用 device ID、VID、PID 核对。新的标记记录音量 Feature Unit 和控制接口；旧标记仅在描述符能唯一确定控制时恢复原值。设备已重新插拔时不写回旧值。恢复失败保留标记，操作原因和逐步清理结果留在本机。
+- 同一次连接用 device ID、VID、PID 核对。新标记保存配置值、控制接口和音量 Feature Unit。旧标记须能唯一识别目标功能。多配置设备查询活动配置失败时，还须确认待恢复的每个接口号均由该配置独占。设备明确报告其他配置或未配置时停止恢复。无法安全恢复时保留标记，提示拔下 DAC 并检查硬件音量。确认原连接已断开且没有活跃所有者时清除旧标记。操作原因和逐步清理结果留在本机。
 - 主动接管关闭 Media3 的 noisy 自动暂停，归还后恢复。拔出、权限撤销和当前会话的传输故障均撤销 ACTIVE 并停止播放。原生静止仍是任何清理不可越过的屏障。
 - 音频焦点仍由 Media3 管理。暂时失焦与通信模式分别保留阻塞状态，全部结束后才按最新播放意图重新接管。AudioManager 模式回调从 API 31 起可用，API 28–30 在使用自有 USB 或等待通信结束期间按 250 ms 检查，随服务销毁停止，不读取电话号码或增加电话权限。
 - 本阶段的代码和本地回归不替代真实焦点、来电、DAC 恢复和 ROM 行为验收。4c 继续处理暂停时限、息屏保活与配置切换。
@@ -538,6 +538,7 @@ usb-engine/
   build.gradle.kts              Android 库、CMake、固定 ndkVersion
   src/main/java/.../usb/
     descriptor/                 UacDescriptorParser、UsbAudioTopology
+    pcm/                        ExactPcmConverter
     control/                    UacControlClient
     plan/                       StreamingPlanner、StreamingPlan
     session/                    DirectUsbSession、清理记录
@@ -550,7 +551,6 @@ usb-engine/
   src/test/                     JVM 测试和描述符样本
 app/src/main/java/.../playback/
   DirectUsbAudioOutput.kt       新增
-  ExactPcmConverter.kt          新增
   UsbAttachActivity.kt          新增
   StrictPcmAudioSink.kt         新增（D9）
   UsbOutputCoordinator.kt       修改

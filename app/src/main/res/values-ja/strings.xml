@@ -132,6 +132,7 @@
     <string name="usb_failure_direct_volume">%1$s の音量を設定できません。不明な音量での再生を避けるため、厳格出力を停止しました。</string>
     <string name="usb_failure_direct_rate_set">%1$s は、この曲に必要な %2$s に切り替わりませんでした。</string>
     <string name="usb_failure_direct_descriptors">%1$s が対応する音声形式を読み取れません。</string>
+    <string name="usb_failure_direct_recovery_reconnect">USB DAC の元の設定を安全に復元できません。DAC を取り外し、システム出力を選んで再生を続けてください。再接続する前に機器の音量を確認してください。</string>
     <string name="usb_failure_direct_no_playback">%1$s には再生に使用できる音声出力インターフェースがありません。</string>
     <string name="usb_failure_direct_decoder_precision">この端末のデコーダーの出力精度が元のファイルより低いため、厳格出力を停止しました。</string>
     <string name="usb_failure_direct_pcm_not_exact">デコード後のサンプルを元のファイルのビット深度に正確に戻せないため、厳格出力を停止しました。</string>

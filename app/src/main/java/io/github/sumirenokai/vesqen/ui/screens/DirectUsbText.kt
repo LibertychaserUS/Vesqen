@@ -73,6 +73,7 @@ internal fun directUsbFailureSpec(status: UsbOutputStatus, device: String, rateS
         "sample_rate_set_failed", "sample_rate_readback_mismatch" ->
             sourceRate?.let { StringSpec(R.string.usb_failure_direct_rate_set, listOf(device, formatKilohertz(it))) }
         "descriptors_refused" -> StringSpec(R.string.usb_failure_direct_descriptors, listOf(device))
+        "recovery_reconnect" -> StringSpec(R.string.usb_failure_direct_recovery_reconnect)
         "no_playback_function" -> StringSpec(R.string.usb_failure_direct_no_playback, listOf(device))
         "decoder_precision_lost" -> StringSpec(R.string.usb_failure_direct_decoder_precision)
         "pcm_not_exact" -> StringSpec(R.string.usb_failure_direct_pcm_not_exact)

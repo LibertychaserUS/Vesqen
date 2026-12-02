@@ -118,7 +118,22 @@ jobs:
           distribution: temurin
           java-version: '25'
       - name: Install fixed Android build tools
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;36.0.0"
+      - name: Install fixed NDK and CMake
+        if: hashFiles('source/usb-engine/build.gradle.kts') != ''
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "ndk;30.0.16248370" "cmake;4.1.2"
+      - name: Verify the USB stream core
+        if: hashFiles('source/usb-engine/build.gradle.kts') != ''
+        working-directory: source
+        run: |
+          # Match the Android CI runner configuration for ThreadSanitizer's shadow memory.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          cmake -S usb-engine/src/main/cpp -B build/usb-core-test -DVESQEN_SANITIZE=thread
+          cmake --build build/usb-core-test
+          ctest --test-dir build/usb-core-test --output-on-failure
       - name: Verify tools and release prerequisites
         working-directory: source
         env:
@@ -128,9 +143,14 @@ jobs:
         run: |
           python3 -m unittest discover -s ../control/tools/tests -p 'test_github_release.py' -v
           python3 -m unittest discover -s tools/tests -v
+          # The workflow also builds frozen 1.x candidates, which do not include this module.
+          usb_tasks=()
+          if [[ -f usb-engine/build.gradle.kts ]]; then
+            usb_tasks+=(:usb-engine:testDebugUnitTest)
+          fi
           # Shared unit tests run once, on the GitHub flavor; the Play flavor compiles them and runs
           # only its license catalog test, as in Android CI.
-          ./gradlew :app:checkPrivacyPolicyFinal :app:testGithubDebugUnitTest \
+          ./gradlew :app:checkPrivacyPolicyFinal :app:testGithubDebugUnitTest "${usb_tasks[@]}" \
             :app:testPlayDebugUnitTest --tests 'io.github.sumirenokai.vesqen.licenses.ThirdPartyLicensesTest' \
             :app:lintDebug :app:assembleDebug :app:assembleDeviceTest :app:assembleDeviceTestAndroidTest :app:assembleGithubRelease :app:bundlePlayRelease \
             -Pvesqen.usageEndpoint="$VESQEN_USAGE_ENDPOINT" --no-daemon
