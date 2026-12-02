@@ -31,6 +31,8 @@ data class LibrarySource(
     val trackCount: Int = 0,
     /** True when the grant required to read this source is still available to this install. */
     val isAvailable: Boolean = true,
+    /** A retained SAF grant points to a removable volume currently absent from Android's mounted set. */
+    val volumeUnavailable: Boolean = false,
 )
 
 /** UI-safe scan feedback. Total work is intentionally omitted because providers do not expose it. */

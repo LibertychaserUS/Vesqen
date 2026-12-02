@@ -190,7 +190,8 @@
     <string name="full_scan_intro_body_legacy">When this is on, Vesqen looks for music in phone storage, on memory cards and on USB drives, so you do not need to add folders one by one.\n\nThis uses Android\'s storage permission; if it has not been allowed yet, Android asks when you turn this on. Vesqen reads only supported audio files, plus cover images and same-name lyrics files (.lrc) in the same folder, and it does not change, move or delete any file. It skips the Android folder, the ringtone, notification, alarm and recording folders, hidden folders and folders that contain a .nomedia file. What the scan finds stays on this phone.\n\nYou can turn this off here at any time.</string>
     <string name="full_scan_turn_on">Turn on</string>
     <string name="full_scan_off_title">Turn off storage scanning</string>
-    <string name="full_scan_off_body">Songs found only by this scan will be hidden from the library. Their favorites, play counts and playlist places are kept, and they return when you turn this on again. All files access stays allowed; you can remove it in system settings if you no longer need it.</string>
+    <string name="full_scan_off_body">Keep the records to hide songs found only by this scan. Their favorites, play counts and playlist positions return when scanning is turned on again. You can also remove the records. Storage permission can be revoked in system settings.</string>
+    <string name="full_scan_keep_records">Keep records</string>
     <string name="full_scan_turn_off">Turn off</string>
     <string name="full_scan_settings_unavailable">System settings could not be opened.</string>
     <string name="settings_artist_split">Artist splitting</string>

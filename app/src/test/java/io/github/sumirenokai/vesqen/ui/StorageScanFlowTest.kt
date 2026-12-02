@@ -80,6 +80,24 @@ class StorageScanFlowTest {
     }
 
     @Test
+    fun `removal requires a separate confirmation before disabling and discarding records`() {
+        var removed = 0
+        scan.setEnabled(true)
+        flow.turnOff()
+        flow.chooseRemoval()
+        assertEquals("REMOVE", flow.dialog?.name)
+        assertTrue(scan.enabled.value)
+        flow.dismissDialog()
+        assertTrue(scan.enabled.value)
+        flow.turnOff()
+        flow.chooseRemoval()
+        flow.confirmRemoval { removed++ }
+        assertFalse(scan.enabled.value)
+        assertNull(flow.dialog)
+        assertEquals(1, removed)
+    }
+
+    @Test
     fun `Android 9 and 10 turn on with the storage permission, and say so when it is refused`() {
         flow.onStoragePermissionResult(granted = false, refusedForGood = true)
         assertFalse(scan.enabled.value)

@@ -550,6 +550,70 @@ class StorageScanCatalogTest {
         locationKey = mediaStoreLocationKey(VOLUME, "Music", "$title.flac"),
     )
 
+    @Test
+    fun `a granted card folder hides while ejected and returns with the same favorite and playlist place`() = withStore { store ->
+        val treeId = "1A2B-3C4D:Music"
+        val folder = addFolder(store, treeId)
+        val session = store.beginSourceScan(folder)
+        store.upsertTrack(session, folderSong(folder, "$treeId/Dawn.flac", "Dawn"))
+        store.completeSourceScan(session, generation = null)
+        val id = store.readTracks(listOf(folder)).single().id
+        store.setFavorite(id, true)
+        val playlist = checkNotNull(store.createPlaylist("Card songs"))
+        store.addTrackToPlaylist(playlist, id)
+        val volumes = shadowOf(context.getSystemService(StorageManager::class.java))
+        fun insertCard() = volumes.addStorageVolume(StorageVolumeBuilder("card", temporary.root, "Card",
+            Process.myUserHandle(), Environment.MEDIA_MOUNTED_READ_ONLY).setIsPrimary(false).setIsRemovable(true).setFsUuid("1A2B-3C4D").build())
+        AndroidLibraryCatalog(context, store, folderGrants = { listOf(tree(treeId)) }).use { catalog ->
+            runBlocking {
+                volumes.resetStorageVolumeList()
+                insertCard()
+                assertEquals(id, catalog.playableTracks(false).single().id)
+                volumes.resetStorageVolumeList()
+                assertTrue("Ejected card is still playable", catalog.playableTracks(false).isEmpty())
+                val offline = catalog.refresh(false) {}
+                assertTrue(offline.snapshot.tracks.isEmpty())
+                assertEquals(LibrarySourceScanStatus.UNAVAILABLE, offline.sourceResults.single { it.sourceId == LibrarySourceId.forScan(folder) }.status)
+                assertEquals(id, store.readTracks(listOf(folder)).single().id)
+                insertCard()
+                val recovered = catalog.snapshot(false)
+                assertEquals(id, recovered.tracks.single().id)
+                assertTrue(recovered.tracks.single().isFavorite)
+                assertEquals(listOf(id), recovered.playlists.single().trackIds)
+            }
+        }
+    }
+
+    @Test
+    fun `ejecting a card after SAF enumeration cannot commit an empty folder scan`() = withStore { store ->
+        val treeId = "1A2B-3C4D:Music"
+        val folder = addFolder(store, treeId)
+        val session = store.beginSourceScan(folder)
+        store.upsertTrack(session, folderSong(folder, "$treeId/Dawn.flac", "Dawn"))
+        store.completeSourceScan(session)
+        val original = store.readTracks(listOf(folder)).single()
+        val volumes = shadowOf(context.getSystemService(StorageManager::class.java))
+        volumes.addStorageVolume(StorageVolumeBuilder("card", temporary.root, "Card",
+            Process.myUserHandle(), Environment.MEDIA_MOUNTED).setIsPrimary(false).setIsRemovable(true).setFsUuid("1A2B-3C4D").build())
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree(treeId), treeId)
+        shadowOf(context.contentResolver).setCursor(children, object : org.robolectric.fakes.BaseCursor() {
+            override fun getExtras() = android.os.Bundle.EMPTY
+            override fun getColumnIndexOrThrow(columnName: String) = 0
+            override fun getColumnIndex(columnName: String) = -1
+            override fun moveToNext() = false
+            override fun close() = Unit
+        })
+        AndroidLibraryCatalog(context, store, folderGrants = { listOf(tree(treeId)) }).use { catalog ->
+            runBlocking {
+                val result = catalog.refresh(false) { progress ->
+                    if (progress.stage == LibraryScanStage.RECONCILING) volumes.resetStorageVolumeList()
+                }
+                assertEquals(LibrarySourceScanStatus.UNAVAILABLE, result.sourceResults.single().status)
+                assertEquals(original.id, store.readTracks(listOf(folder)).single().id)
+            }
+        }
+    }
+
     private fun addFolder(store: LibraryCatalogStore, treeId: String): String {
         val treeUri = tree(treeId).toString()
         store.upsertFolderSource(treeUri, treeId.substringAfterLast('/'))

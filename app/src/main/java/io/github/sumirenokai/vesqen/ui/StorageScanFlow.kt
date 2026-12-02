@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,12 +40,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.library.StorageScan
 import io.github.sumirenokai.vesqen.library.StorageScanAccess
+import io.github.sumirenokai.vesqen.ui.components.ConfirmDestructiveDialog
+import io.github.sumirenokai.vesqen.ui.components.DialogBodyTextButton
 import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 
 /** #249: the GitHub build's whole-storage scan, for Settings and the Library; null in the Play build. */
 internal val LocalStorageScan = staticCompositionLocalOf<StorageScan?> { null }
 
-internal enum class StorageScanDialog { INTRO, TURN_OFF }
+internal enum class StorageScanDialog { INTRO, TURN_OFF, REMOVE }
 
 /**
  * #249: turning the whole-storage scan on and off, shared by Settings and the Library's empty state so
@@ -99,6 +102,17 @@ internal class StorageScanFlow(
             }
             else -> requestStoragePermission()
         }
+    }
+
+    fun chooseRemoval() {
+        dialogState.value = StorageScanDialog.REMOVE
+    }
+
+    fun confirmRemoval(removeRecords: () -> Unit) {
+        if (dialog != StorageScanDialog.REMOVE) return
+        dialogState.value = null
+        scan.setEnabled(false)
+        removeRecords()
     }
 
     fun confirmTurnOff() {
@@ -174,7 +188,7 @@ internal fun rememberStorageScanFlow(scan: StorageScan, onChanged: () -> Unit): 
 
 /** The explanation before turning on, and the confirmation before turning off. */
 @Composable
-internal fun StorageScanDialogs(flow: StorageScanFlow) {
+internal fun StorageScanDialogs(flow: StorageScanFlow, onRemoveStorageSource: () -> Unit) {
     when (flow.dialog) {
         StorageScanDialog.INTRO -> StorageScanDialogFrame(
             title = stringResource(R.string.settings_full_scan),
@@ -196,10 +210,19 @@ internal fun StorageScanDialogs(flow: StorageScanFlow) {
         StorageScanDialog.TURN_OFF -> StorageScanDialogFrame(
             title = stringResource(R.string.full_scan_off_title),
             body = stringResource(R.string.full_scan_off_body),
-            confirmLabel = stringResource(R.string.full_scan_turn_off),
+            confirmLabel = stringResource(R.string.full_scan_keep_records),
+            onChooseRemoval = flow::chooseRemoval,
             onConfirm = flow::confirmTurnOff,
             onDismiss = flow::dismissDialog,
             tag = "vesqen.storage-scan.turn-off",
+        )
+        StorageScanDialog.REMOVE -> ConfirmDestructiveDialog(
+            title = stringResource(R.string.library_full_scan_remove_title),
+            body = stringResource(R.string.library_full_scan_remove_body),
+            confirmLabel = stringResource(R.string.remove_music_folder),
+            onConfirm = { flow.confirmRemoval(onRemoveStorageSource) },
+            onDismiss = flow::dismissDialog,
+            tag = "vesqen.storage-scan.remove",
         )
         null -> Unit
     }
@@ -213,12 +236,23 @@ private fun StorageScanDialogFrame(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     tag: String,
+    onChooseRemoval: (() -> Unit)? = null,
 ) {
     AlertDialog(
         modifier = Modifier.testTag(tag),
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { ScrollableDialogBody { Text(body) } },
+        text = {
+            ScrollableDialogBody {
+                Text(body)
+                if (onChooseRemoval != null) {
+                    DialogBodyTextButton(onClick = onChooseRemoval, colors = ButtonDefaults.textButtonColors(),
+                        modifier = Modifier.testTag("$tag.remove")) {
+                        Text(stringResource(R.string.remove_music_folder))
+                    }
+                }
+            }
+        },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag.confirm")) { Text(confirmLabel) }
         },

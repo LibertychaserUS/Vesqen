@@ -2,10 +2,12 @@ package io.github.sumirenokai.vesqen.ui
 
 import android.Manifest
 import android.app.Activity
-import android.content.Context
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -346,7 +348,23 @@ fun VesqenApp(viewModel: VesqenViewModel = viewModel(), openPremiumRequest: Int 
             if (event == Lifecycle.Event.ON_RESUME) syncPermissions()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        val volumes = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) syncPermissions()
+            }
+        }
+        val mediaChanges = IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_MOUNTED)
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_REMOVED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addDataScheme("file")
+        }
+        ContextCompat.registerReceiver(context, volumes, mediaChanges, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose {
+            context.unregisterReceiver(volumes)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
     // #169: a .lrc put beside the music while Vesqen was in the background is found on return.
     DisposableEffect(lifecycleOwner, application) {
@@ -1552,6 +1570,7 @@ private fun VesqenDestinationFrame(
                             storageSource = state.library.sources.firstOrNull { it.kind == LibrarySourceKind.STORAGE },
                             storageScanning = state.library.scanProgress?.sourceId == LibrarySourceId.forScan(LibrarySourceId.STORAGE),
                             onRefreshLibrary = onRescan,
+                            onRemoveStorageSource = onRemoveStorageSource,
                         )
                     }
 
