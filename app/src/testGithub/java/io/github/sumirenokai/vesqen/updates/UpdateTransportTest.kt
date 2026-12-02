@@ -12,6 +12,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UpdateTransportTest {
+    private val apkUrl = "https://vesqen.sumirenokai.com/app.apk"
+
     private class Response(url: URL, private val code: Int = 200, private val body: ByteArray = byteArrayOf(),
                            private val location: String? = null, private val length: Long = body.size.toLong()) : HttpURLConnection(url) {
         var closed = false
@@ -34,15 +36,54 @@ class UpdateTransportTest {
         assertFalse(response.instanceFollowRedirects)
     }
 
+    @Test fun apkDownloadChecksEveryRedirectBeforeConnecting() = runBlocking {
+        val github = "https://github.com/Sumire-no-kai/Vesqen/releases/download/v2.0.0/app.apk"
+        val cdn = "https://release-assets.githubusercontent.com/app.apk?download=1"
+        val unapproved = "https://example.org/app.apk"
+        val responses = mutableListOf<Response>()
+        val requests = mutableListOf<String>()
+        val transport = HttpsUpdateTransport(allocatableBytes = { Long.MAX_VALUE }, allowLocalhost = false) {
+            val request = it.toString()
+            requests += request
+            when (request) {
+                github -> Response(it, 302, location = cdn)
+                cdn -> Response(it, 307, location = unapproved)
+                else -> Response(it, body = byteArrayOf(1))
+            }.also(responses::add)
+        }
+        val directory = Files.createTempDirectory("update-redirect").toFile()
+        val file = directory.resolve("app.apk")
+        try {
+            try { transport.download(github, file) { _, _ -> }; fail("Unapproved APK redirect followed") }
+            catch (failure: UpdateOperationException) { assertEquals(UpdateFailure.DOWNLOAD_FAILED, failure.reason) }
+            assertEquals(listOf(github, cdn), requests)
+            assertTrue(responses.all { it.closed })
+            assertFalse(file.exists())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun unapprovedInitialApkUrlIsRejectedBeforeConnecting() = runBlocking {
+        val directory = Files.createTempDirectory("update-initial-url").toFile()
+        val file = directory.resolve("app.apk")
+        val transport = HttpsUpdateTransport(allocatableBytes = { Long.MAX_VALUE }, allowLocalhost = false) {
+            error("Opened a connection to an unapproved APK host")
+        }
+        try {
+            try { transport.download("https://example.org/app.apk", file) { _, _ -> }; fail("Unapproved APK URL accepted") }
+            catch (failure: UpdateOperationException) { assertEquals(UpdateFailure.DOWNLOAD_FAILED, failure.reason) }
+            assertFalse(file.exists())
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun sizeLimitAndTruncatedDownloadAreRejected() = runBlocking {
         val large = Response(URL("https://example.org/"), body = ByteArray(UpdateManifest.MAX_BYTES + 1))
         try { HttpsUpdateTransport(allocatableBytes = { Long.MAX_VALUE }) { large }.manifest("https://example.org/"); fail("Unbounded manifest") }
         catch (failure: UpdateOperationException) { assertEquals(UpdateFailure.INVALID_MANIFEST, failure.reason) }
         assertTrue(large.closed)
-        val short = Response(URL("https://example.org/"), body = byteArrayOf(1), length = 2)
+        val short = Response(URL(apkUrl), body = byteArrayOf(1), length = 2)
         val file = Files.createTempFile("update-transport", ".apk").toFile()
         try {
-            try { HttpsUpdateTransport(allocatableBytes = { Long.MAX_VALUE }) { short }.download("https://example.org/", file) { _, _ -> }; fail("Truncated APK") }
+            try { HttpsUpdateTransport(allocatableBytes = { Long.MAX_VALUE }) { short }.download(apkUrl, file) { _, _ -> }; fail("Truncated APK") }
             catch (_: IOException) { assertTrue(short.closed) }
         } finally { file.delete() }
     }
@@ -55,10 +96,10 @@ class UpdateTransportTest {
                 try { transport.manifest("https://example.org/"); fail("HTTP $code accepted") }
                 catch (failure: UpdateOperationException) { assertEquals(UpdateFailure.INVALID_MANIFEST, failure.reason) }
                 assertTrue(manifest.closed)
-                val download = Response(URL("https://example.org/"), code)
+                val download = Response(URL(apkUrl), code)
                 try {
                     HttpsUpdateTransport(allocatableBytes = { Long.MAX_VALUE }) { download }
-                        .download("https://example.org/", file) { _, _ -> }
+                        .download(apkUrl, file) { _, _ -> }
                     fail("HTTP $code accepted as APK")
                 } catch (failure: UpdateOperationException) { assertEquals(UpdateFailure.DOWNLOAD_FAILED, failure.reason) }
                 assertTrue(download.closed)
@@ -90,18 +131,18 @@ class UpdateTransportTest {
         val directory = Files.createTempDirectory("update-space").toFile()
         val file = java.io.File(directory, "update.apk")
         try {
-            val response = Response(URL("https://example.org/"), body = byteArrayOf(1, 2))
+            val response = Response(URL(apkUrl), body = byteArrayOf(1, 2))
             val transport = HttpsUpdateTransport(allocatableBytes = { path ->
                 assertEquals(directory, path)
                 1L
             }) { response }
-            try { transport.download("https://example.org/", file) { _, _ -> }; fail("Insufficient space accepted") }
+            try { transport.download(apkUrl, file) { _, _ -> }; fail("Insufficient space accepted") }
             catch (failure: UpdateOperationException) { assertEquals(UpdateFailure.INSUFFICIENT_STORAGE, failure.reason) }
             assertFalse(file.exists())
             assertTrue(response.closed)
             val queryFailure = IOException("unavailable volume")
             val unavailable = HttpsUpdateTransport(allocatableBytes = { throw queryFailure }) { response }
-            try { unavailable.download("https://example.org/", file) { _, _ -> }; fail("Unavailable storage accepted") }
+            try { unavailable.download(apkUrl, file) { _, _ -> }; fail("Unavailable storage accepted") }
             catch (failure: UpdateOperationException) {
                 assertEquals(UpdateFailure.STORAGE_UNAVAILABLE, failure.reason)
                 assertSame(queryFailure, failure.cause)
@@ -113,11 +154,11 @@ class UpdateTransportTest {
     @Test fun writeFailureRetainsOriginalCauseWhenSpaceQueryAlsoFails() = runBlocking {
         val directory = Files.createTempDirectory("update-write-failure").toFile()
         val queryFailure = IOException("space query failed")
-        val response = Response(URL("https://example.org/"), length = -1)
+        val response = Response(URL(apkUrl), length = -1)
         try {
             val transport = HttpsUpdateTransport(allocatableBytes = { throw queryFailure }) { response }
             // A directory cannot be opened as the APK output file.
-            try { transport.download("https://example.org/", directory) { _, _ -> }; fail("Write failure accepted") }
+            try { transport.download(apkUrl, directory) { _, _ -> }; fail("Write failure accepted") }
             catch (failure: UpdateOperationException) {
                 assertEquals(UpdateFailure.STORAGE_UNAVAILABLE, failure.reason)
                 assertTrue(failure.cause is java.io.FileNotFoundException)
@@ -157,11 +198,11 @@ class UpdateTransportTest {
             fail("A trickled version file held the updater")
         } catch (_: IOException) { assertTrue(manifest.closed) }
         // 300 ms for the headers, then 1 ms for the body at the minimum rate given here.
-        val download = TrickleResponse(URL("https://example.org/"), length = 1_000_000)
+        val download = TrickleResponse(URL(apkUrl), length = 1_000_000)
         val file = Files.createTempFile("update-trickle", ".apk").toFile()
         try {
             HttpsUpdateTransport(allocatableBytes = { Long.MAX_VALUE }, responseDeadlineMs = 300, minimumBytesPerSecond = 1_000_000_000) { download }
-                .download("https://example.org/", file) { _, _ -> }
+                .download(apkUrl, file) { _, _ -> }
             fail("A trickled download held the updater")
         } catch (_: IOException) {
             assertTrue(download.closed)

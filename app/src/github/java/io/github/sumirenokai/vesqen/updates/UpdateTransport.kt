@@ -1,5 +1,6 @@
 package io.github.sumirenokai.vesqen.updates
 
+import io.github.sumirenokai.vesqen.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -21,7 +22,7 @@ internal interface UpdateTransport {
 }
 
 /**
- * HTTPS only; no identifiers, cookies or app/device headers. Redirects cannot downgrade to HTTP.
+ * HTTPS only; no identifiers, cookies or app/device headers. Every APK request checks its origin.
  * The version file, with its redirects, and a download's response headers each get [responseDeadlineMs];
  * a download's body then gets time for its size at [minimumBytesPerSecond] (#194 S4).
  */
@@ -29,12 +30,18 @@ internal class HttpsUpdateTransport(
     private val allocatableBytes: (File) -> Long,
     private val responseDeadlineMs: Long = 90_000,
     private val minimumBytesPerSecond: Long = 8 * 1024,
+    private val allowLocalhost: Boolean = BuildConfig.DEBUG,
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : UpdateTransport {
-    private fun connection(url: String, invalidResponse: UpdateFailure, deadline: RequestDeadline): HttpURLConnection {
+    private fun connection(
+        url: String,
+        invalidResponse: UpdateFailure,
+        deadline: RequestDeadline,
+        acceptsUrl: (String, redirected: Boolean) -> Boolean,
+    ): HttpURLConnection {
         var current = url
-        repeat(6) {
-            if (!isHttpsDownloadUrl(current)) throw UpdateOperationException(invalidResponse)
+        repeat(6) { hop ->
+            if (!acceptsUrl(current, hop > 0)) throw UpdateOperationException(invalidResponse)
             val connection = open(URL(current)).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
@@ -67,7 +74,9 @@ internal class HttpsUpdateTransport(
     }
 
     override suspend fun manifest(url: String): String = withDeadline(responseDeadlineMs) { deadline ->
-        val connection = connection(url, UpdateFailure.INVALID_MANIFEST, deadline)
+        val connection = connection(url, UpdateFailure.INVALID_MANIFEST, deadline) { candidate, _ ->
+            isHttpsDownloadUrl(candidate)
+        }
         try {
             val bytes = ByteArrayOutputStream()
             connection.inputStream.use { input ->
@@ -86,7 +95,10 @@ internal class HttpsUpdateTransport(
     }
 
     override suspend fun download(url: String, target: File, progress: (Long, Long?) -> Unit): Unit = withDeadline(responseDeadlineMs) { deadline ->
-        val connection = connection(url, UpdateFailure.DOWNLOAD_FAILED, deadline)
+        val connection = connection(url, UpdateFailure.DOWNLOAD_FAILED, deadline) { candidate, redirected ->
+            if (redirected) isAllowedApkDownloadHop(candidate, allowLocalhost)
+            else isAllowedApkUrl(candidate, allowLocalhost)
+        }
         try {
             val total = connection.getHeaderFieldLong("Content-Length", -1).takeIf { it > 0 }
             if (total != null && total > MAX_APK_BYTES) throw UpdateOperationException(UpdateFailure.DOWNLOAD_FAILED)

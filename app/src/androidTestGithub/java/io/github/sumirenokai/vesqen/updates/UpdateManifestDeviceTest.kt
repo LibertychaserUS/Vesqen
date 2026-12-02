@@ -6,7 +6,7 @@ import org.junit.Test
 
 /** Uses Android's actual JSON implementation, including its permissive number coercions. */
 class UpdateManifestDeviceTest {
-    private val release = UpdateRelease("1.0.0-beta.2", 11, 26, listOf("https://example.org/app.apk"), "a".repeat(64),
+    private val release = UpdateRelease("1.0.0-beta.2", 11, 26, listOf("https://vesqen.sumirenokai.com/app.apk"), "a".repeat(64),
         mapOf(UpdateLanguage.ENGLISH to "Notes", UpdateLanguage.SIMPLIFIED_CHINESE to "说明"))
     private fun manifest() = JSONObject().put("schemaVersion", 1).put("channel", "beta")
         .put("release", JSONObject(UpdateManifest.encodeRelease(release)))
