@@ -1,5 +1,6 @@
 package io.github.sumirenokai.vesqen.updates
 
+import io.github.sumirenokai.vesqen.BuildConfig
 import io.github.sumirenokai.vesqen.service.jsonNestedWithin
 import org.json.JSONException
 import org.json.JSONObject
@@ -19,6 +20,7 @@ internal object UpdateManifest {
             require(root.has("release"))
             if (root.isNull("release")) return null
             return readRelease(root.getJSONObject("release")).also {
+                validate(it)
                 require(channel != UpdateChannel.STABLE || defaultUpdateChannel(it.versionName) == UpdateChannel.STABLE)
             }
         } catch (failure: JSONException) {
@@ -28,12 +30,16 @@ internal object UpdateManifest {
         }
     }
 
-    fun validate(release: UpdateRelease) {
+    fun validate(release: UpdateRelease, allowLocalhost: Boolean = BuildConfig.DEBUG) {
+        validateRelease(release) { isAllowedApkUrl(it, allowLocalhost) }
+    }
+
+    private fun validateRelease(release: UpdateRelease, acceptsApkUrl: (String) -> Boolean) {
         require(versionPattern.matches(release.versionName) && release.versionName.length <= 100)
         require(release.versionCode in 1..2_100_000_000L)
         require(release.minimumAndroidApi in 26..1000)
         require(release.sha256.matches(Regex("[0-9a-f]{64}")))
-        require(release.apkUrls.size in 1..5 && release.apkUrls.all { it.length <= 4096 && isHttpsDownloadUrl(it) })
+        require(release.apkUrls.size in 1..5 && release.apkUrls.all { it.length <= 4096 && acceptsApkUrl(it) })
         require(UpdateLanguage.entries.all { release.releaseNotes[it]?.let { notes -> notes.length in 1..32_768 } == true })
     }
 
@@ -54,12 +60,17 @@ internal object UpdateManifest {
         (it as Number).toLong()
     }
 
-    fun readRelease(value: JSONObject): UpdateRelease {
+    // A previously verified APK may already be in the system installer. Its saved metadata must
+    // remain readable so we can finish the session. Any new download still goes through the allowlist.
+    fun readSavedRelease(value: JSONObject): UpdateRelease =
+        readRelease(value).also { validateRelease(it, ::isHttpsDownloadUrl) }
+
+    private fun readRelease(value: JSONObject): UpdateRelease {
         val urls = value.getJSONArray("apkUrls")
         val notes = value.getJSONObject("releaseNotes")
         return UpdateRelease(value.strictString("versionName"), value.strictLong("versionCode"),
             value.strictLong("minimumAndroidApi").also { require(it in 26..1000) }.toInt(), (0 until urls.length()).map { urls.get(it).also { value -> require(value is String) } as String },
             value.strictString("sha256"), mapOf(UpdateLanguage.ENGLISH to notes.strictString("en"),
-                UpdateLanguage.SIMPLIFIED_CHINESE to notes.strictString("zh-CN"))).also(::validate)
+                UpdateLanguage.SIMPLIFIED_CHINESE to notes.strictString("zh-CN")))
     }
 }

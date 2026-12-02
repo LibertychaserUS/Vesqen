@@ -1,6 +1,7 @@
 package io.github.sumirenokai.vesqen.updates
 
 import java.net.URI
+import java.net.URISyntaxException
 
 internal const val UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000L
 
@@ -23,10 +24,41 @@ internal fun automaticCheckDue(now: Long, preferences: UpdatePreferences): Boole
         .filter { it - now <= UPDATE_CHECK_INTERVAL_MS }
         .all { now > it && now - it > UPDATE_CHECK_INTERVAL_MS }
 
-internal fun isHttpsDownloadUrl(value: String): Boolean = try {
-    val uri = URI(value)
-    uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.rawFragment == null
-} catch (_: java.net.URISyntaxException) { false }
+private fun httpsDownloadUri(value: String): URI? = try {
+    URI(value).takeIf {
+        it.scheme == "https" && !it.host.isNullOrBlank() && it.rawUserInfo == null && it.rawFragment == null
+    }
+} catch (_: URISyntaxException) { null }
+
+internal fun isHttpsDownloadUrl(value: String): Boolean = httpsDownloadUri(value) != null
+
+internal fun isAllowedApkUrl(value: String, allowLocalhost: Boolean): Boolean =
+    isAllowedApkSource(value, allowLocalhost, allowGitHubAssetHosts = false)
+
+internal fun isAllowedApkDownloadHop(value: String, allowLocalhost: Boolean): Boolean =
+    isAllowedApkSource(value, allowLocalhost, allowGitHubAssetHosts = true)
+
+private fun isAllowedApkSource(value: String, allowLocalhost: Boolean, allowGitHubAssetHosts: Boolean): Boolean {
+    val uri = httpsDownloadUri(value) ?: return false
+    val host = requireNotNull(uri.host).lowercase()
+    if (host == "localhost") return allowLocalhost
+    if (uri.port != -1 && uri.port != 443) return false
+    if (host == "sumirenokai.com" || host.endsWith(".sumirenokai.com")) return true
+    return when (host) {
+        "github.com" -> isVesqenReleasePath(uri)
+        "release-assets.githubusercontent.com", "objects.githubusercontent.com" -> allowGitHubAssetHosts
+        else -> false
+    }
+}
+
+private fun isVesqenReleasePath(uri: URI): Boolean {
+    val path = uri.rawPath
+    // Reject ambiguous dot segments or separators before comparing the normalized GitHub path.
+    if (path.split('/').any { it == ".." } ||
+        listOf("%2e", "%2f", "%5c").any { path.contains(it, ignoreCase = true) }
+    ) return false
+    return uri.normalize().rawPath.startsWith("/Sumire-no-kai/Vesqen/releases/download/", ignoreCase = true)
+}
 
 /** The UI renders notes as plain text and consults this before opening a user-selected link. */
 fun isAllowedUpdateNotesLink(value: String): Boolean = try {

@@ -98,7 +98,7 @@ internal class AndroidUpdateInstaller(private val context: Context) : UpdateInst
 
     fun savedRelease(): UpdateRelease? {
         val text = pending.getString("release", null) ?: return null
-        return try { UpdateManifest.readRelease(JSONObject(text)) }
+        return try { UpdateManifest.readSavedRelease(JSONObject(text)) }
             catch (failure: JSONException) { throw UpdateOperationException(UpdateFailure.INVALID_MANIFEST, failure) }
             catch (failure: IllegalArgumentException) { throw UpdateOperationException(UpdateFailure.INVALID_MANIFEST, failure) }
     }

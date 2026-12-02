@@ -269,12 +269,16 @@ class VesqenApplication : Application() {
         // The updater restores an interrupted installation; usage starts recording USB connections.
         updateRuntime
         usageRuntime
-        // The trial starts the first time strict output actually plays (#119).
+        startTrialOnActiveStrictOutput()
+        registerActivityLifecycleCallbacks(foregroundHook)
+        applicationScope.launch { outputVerificationRepository.load() }
+    }
+
+    private fun startTrialOnActiveStrictOutput() {
+        // Either strict output path can start the trial once it plays (#119).
         usbOutputStateRepository.addListener { status ->
             if (status.phase == UsbOutputPhase.ACTIVE) premiumAccess.onStrictOutputActive()
         }
-        registerActivityLifecycleCallbacks(foregroundHook)
-        applicationScope.launch { outputVerificationRepository.load() }
     }
 
     override fun onTerminate() {
