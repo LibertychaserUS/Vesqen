@@ -620,7 +620,7 @@ internal fun SettingsRowText(
     }
 }
 
-/** #344: off by default, so playback pauses on a track Android cannot decode and the app explains it. */
+/** Q21 (#428): auto-skip is enabled by default and respects an explicitly saved preference. */
 @Composable
 private fun SettingsSkipUnplayableRow() {
     val settings = LocalUnplayableTrackSettings.current ?: return
