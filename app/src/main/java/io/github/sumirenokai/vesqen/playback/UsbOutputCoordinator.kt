@@ -113,10 +113,8 @@ internal class UsbOutputCoordinator(
     private var pendingOutputConsent: OutputConsent? = null
     private var statusGeneration = stateRepository.snapshot().generation
 
-    /** The current strict attempt uses Vesqen's own USB output; set from a ready inspection until it ends. */
-    private var directPath = false
+    private val directSelected: Boolean get() = directRoute?.hasSelectedDevice == true
     private var directDeviceName: String? = null
-    private var directPlan: StreamingPlan? = null
 
     /** Main looper. The route posts opened/delivery callbacks here; opening a session alone is not ACTIVE. */
     private var directOutputOpened = false
@@ -126,9 +124,11 @@ internal class UsbOutputCoordinator(
     private val directSources = mutableListOf<DirectSource>()
     private var inspectingGeneration = NO_GENERATION
     private var directAttemptGeneration = NO_GENERATION
-    private var returnTarget: UsbOutputMode? = null
-    @Volatile private var recoveryInProgress = false
-    private var recoveryTarget: UsbOutputMode? = null
+    /** Main decides when Android may play; the renderer reads this together with the selected mode under lock. */
+    private enum class Handoff { NONE, RETURNING, RECOVERING, BLOCKED }
+    private var handoff = Handoff.NONE
+    private val returning: Boolean get() = handoff == Handoff.RETURNING
+    private val recovering: Boolean get() = handoff == Handoff.RECOVERING
     private var focusSuppressed = false
     private var communicationActive = false
     private var interrupted = false
@@ -140,8 +140,8 @@ internal class UsbOutputCoordinator(
     private var returnedAfterPause = false
     private val pauseReleaseMonitor = directRoute?.let {
         UsbPauseReleaseMonitor(appContext, mainHandler) {
-            if (!closed && directPath && !interrupted && returnTarget == null && player?.playWhenReady == false) {
-                returnDirect(it, UsbOutputMode.STRICT_BIT_PERFECT, resume = false, UsbOutputFailureOrigin.USER_PLAYBACK, pausedReturn = true)
+            if (!closed && directSelected && !interrupted && !returning && player?.playWhenReady == false) {
+                returnDirect(it, resume = false, UsbOutputFailureOrigin.USER_PLAYBACK, pausedReturn = true)
             }
         }
     }
@@ -168,8 +168,8 @@ internal class UsbOutputCoordinator(
             }
         }
 
-        private fun acceptsAttach() = currentMode() == UsbOutputMode.STRICT_BIT_PERFECT && !closed && !recoveryInProgress &&
-            returnTarget == null && directRoute?.streaming != true && !isGenerationCurrent(directAttemptGeneration)
+        private fun acceptsAttach() = currentMode() == UsbOutputMode.STRICT_BIT_PERFECT && !closed && !recovering &&
+            !returning && directRoute?.streaming != true && !isGenerationCurrent(directAttemptGeneration)
 
         private fun onAudioDeviceAttached() {
             synchronized(lock) { awaitingReattach = false }
@@ -183,8 +183,8 @@ internal class UsbOutputCoordinator(
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             if (currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
             val usbDevices = addedDevices.filter(AudioDeviceInfo::isUsbAudioOutput)
-            if (usbDevices.isEmpty() || synchronized(lock) { awaitingReattach } || returnTarget != null || returnedAfterPause) return
-            if (synchronized(lock) { directPath }) {
+            if (usbDevices.isEmpty() || synchronized(lock) { awaitingReattach } || returning || returnedAfterPause) return
+            if (directSelected) {
                 // Once playback owns the DAC, later route events do not interrupt it. Before
                 // that point a newly visible official mixer still has priority (#298).
                 val route = directRoute ?: return
@@ -215,8 +215,8 @@ internal class UsbOutputCoordinator(
      * Main thread.
      */
     internal fun holdsPlaybackForOutput(): Boolean =
-        !closed && !interrupted && !recoveryInProgress && returnTarget == null &&
-            synchronized(lock) { playAwaitsAudioOutput && resumeAfterConfiguration && !directPath }
+        !closed && !interrupted && !recovering && !returning &&
+            synchronized(lock) { playAwaitsAudioOutput && resumeAfterConfiguration && !directSelected }
 
     /** Drops that held Play: re-inspects the mixer as for a restored queue, which ends AVAILABLE. Main thread. */
     internal fun dropHeldPlayback() {
@@ -236,18 +236,16 @@ internal class UsbOutputCoordinator(
         audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler)
         directRoute?.let { route ->
             route.listener = object : DirectUsbRoute.Listener {
-                override fun onReconfigured(plan: StreamingPlan) {
-                    if (closed || !directPath) return
-                    synchronized(lock) { directPlan = plan }
-                    publishDirectActiveIfPlaying()
+                override fun onWirePlanChanged() {
+                    if (!closed) publishDirectActiveIfPlaying()
                 }
 
                 override fun onReleased(cleanup: io.github.sumirenokai.vesqen.usb.session.CleanupRecord) {
-                    if (!closed && !directPath && !route.streaming) player.setHandleAudioBecomingNoisy(true)
+                    if (!closed && !directSelected) player.setHandleAudioBecomingNoisy(true)
                 }
 
                 override fun onOutputOpened(periodUid: Any, output: Any, follows: Any?) {
-                    if (closed || !directPath || player.currentTimeline.getIndexOfPeriod(periodUid) == C.INDEX_UNSET) return
+                    if (closed || !directSelected || player.currentTimeline.getIndexOfPeriod(periodUid) == C.INDEX_UNSET) return
                     val predecessor = directSources.lastOrNull { it.token === follows }.takeIf { directOutputOpened }
                     // A new output comes only after Media3 released the previous one. A reused output
                     // keeps every source it has not retired: with short items the ring can hold several.
@@ -280,7 +278,7 @@ internal class UsbOutputCoordinator(
                         if (periodUid != null && player.currentTimeline.getIndexOfPeriod(periodUid) == C.INDEX_UNSET) return@post
                         if (output != null && directSources.none { it.token === output }) return@post
                         val (reason, code) = failure.toStrictFailure()
-                        failClosed(reason, code, expectedGeneration = generation, directDetails = details)
+                        failClosed(reason, code, expectedGeneration = generation, directDetails = details, selectedDirectFailure = true)
                     }
                 }
             }
@@ -311,55 +309,42 @@ internal class UsbOutputCoordinator(
             return
         }
         if (closed) return
+        val previous = synchronized(lock) {
+            val previous = mode
+            // Close the renderer gate before publishing SYSTEM, even for a synchronous mixer return.
+            if (requestedMode == UsbOutputMode.SYSTEM && previous != requestedMode && handoff == Handoff.NONE) {
+                handoff = Handoff.BLOCKED
+            }
+            mode = requestedMode
+            configurationOrigin = UsbOutputFailureOrigin.USER_MODE_CHANGE
+            previous
+        }
+        saveMode(requestedMode)
         if (requestedMode == UsbOutputMode.SYSTEM) {
             if (interrupted) cancelInterruptedPlayback()
             interrupted = false
             resumeAfterInterruption = false
             communicationMonitor?.setEnabled(false)
         }
-        if (recoveryInProgress) {
-            synchronized(lock) {
-                recoveryTarget = requestedMode
-                configurationOrigin = UsbOutputFailureOrigin.USER_MODE_CHANGE
-            }
-            saveMode(requestedMode)
+        if (recovering) {
+            if (previous != requestedMode) publish(phase = UsbOutputPhase.APPLYING, decisionCode = "direct_usb.recovering")
             return
         }
-        if (returnTarget == null && directRoute?.recoveryPending == true && !directPath && directRoute.streaming == false &&
-            (requestedMode != UsbOutputMode.SYSTEM || currentMode() != UsbOutputMode.SYSTEM)) {
-            synchronized(lock) {
-                mode = requestedMode
-                recoveryTarget = requestedMode
-            }
-            saveMode(requestedMode)
-            if (recoverBeforePlayback(UsbOutputFailureOrigin.USER_MODE_CHANGE)) return
-        }
-        if (returnTarget != null) {
-            // The connection is already being returned. Use the latest selection when it is back.
-            if (returnTarget != requestedMode) {
-                returnTarget = requestedMode
-                if (requestedMode == UsbOutputMode.STRICT_BIT_PERFECT) {
-                    saveMode(requestedMode)
-                }
-                publishReturning(requestedMode)
-            }
-            synchronized(lock) { configurationOrigin = UsbOutputFailureOrigin.USER_MODE_CHANGE }
+        if (returning) {
+            if (previous != requestedMode) publishReturning()
             return
+        }
+        val retry = handoff == Handoff.BLOCKED
+        if ((previous != UsbOutputMode.SYSTEM || requestedMode != UsbOutputMode.SYSTEM || retry) &&
+            recoverBeforePlayback(UsbOutputFailureOrigin.USER_MODE_CHANGE)) return
+        synchronized(lock) {
+            configurationGeneration++
+            queuedReconfigureGeneration = null
+            if (requestedMode == UsbOutputMode.STRICT_BIT_PERFECT) handoff = Handoff.NONE
         }
         if (requestedMode == UsbOutputMode.SYSTEM) {
-            val previousMode = synchronized(lock) {
-                val previous = mode
-                configurationGeneration += 1
-                queuedReconfigureGeneration = null
-                previous
-            }
-            restoreSystemOutput(rebuild = previousMode != UsbOutputMode.SYSTEM)
+            restoreSystemOutput(rebuild = previous != UsbOutputMode.SYSTEM || retry)
         } else {
-            synchronized(lock) {
-                configurationGeneration += 1
-                mode = requestedMode
-            }
-            saveMode(requestedMode)
             scheduleReconfigure(resume = player?.playWhenReady == true, origin = UsbOutputFailureOrigin.USER_MODE_CHANGE)
         }
     }
@@ -416,14 +401,14 @@ internal class UsbOutputCoordinator(
             resumeAfterConfiguration = false
             resumeAfterRecovery = false
         }
-        if (recoveryInProgress || returnTarget != null) return
+        if (recovering || returning) return
         if (returnedAfterPause && player?.playWhenReady != true) {
             publishDirect(UsbOutputPhase.AVAILABLE, "direct_usb.available")
             return
         }
         // The own output checks every item where its PCM begins (#282) and keeps the DAC between
         // items, so a transition rebuilds nothing; the status only takes the new item's source.
-        if (synchronized(lock) { directPath } && directRoute?.streaming == true) {
+        if (directRoute?.streaming == true) {
             val playbackRequested = player?.playWhenReady == true || synchronized(lock) { resumeAfterConfiguration }
             if (mediaItem == null) {
                 // #292: an empty queue plays nothing, whatever the device is still held for. The next
@@ -468,11 +453,11 @@ internal class UsbOutputCoordinator(
             pauseReleaseMonitor?.setPaused(false)
         } else if ((reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST ||
                 reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) && !internalPauseInProgress &&
-            !interrupted && directPath && directRoute?.streaming == true) {
+            !interrupted && directRoute?.streaming == true) {
             pauseReleaseMonitor?.setPaused(true)
         }
         if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS &&
-            currentMode() == UsbOutputMode.STRICT_BIT_PERFECT && (directPath || interrupted)) {
+            currentMode() == UsbOutputMode.STRICT_BIT_PERFECT && (directSelected || interrupted)) {
             resumeAfterConfiguration = false
             resumeAfterInterruption = false
             interruptDirectOutput(resume = false)
@@ -483,14 +468,23 @@ internal class UsbOutputCoordinator(
             resumeAfterConfiguration = playWhenReady
             return
         }
-        if (recoveryInProgress) {
+        if (recovering) {
             resumeAfterRecovery = playWhenReady
-            if (playWhenReady) player?.let(::stopForOutputChange)
+            if (playWhenReady) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    synchronized(lock) { configurationOrigin = UsbOutputFailureOrigin.USER_PLAYBACK }
+                }
+                player?.let(::stopForOutputChange)
+            }
             return
         }
-        if (playWhenReady && returnTarget == null && (currentMode() == UsbOutputMode.STRICT_BIT_PERFECT || currentStatus().phase == UsbOutputPhase.FAILED) &&
+        if (playWhenReady && !returning && (currentMode() == UsbOutputMode.STRICT_BIT_PERFECT || currentStatus().phase == UsbOutputPhase.FAILED) &&
             recoverBeforePlayback(UsbOutputFailureOrigin.USER_PLAYBACK)) return
-        if (returnTarget != null) {
+        if (playWhenReady && currentMode() == UsbOutputMode.SYSTEM && handoff == Handoff.BLOCKED) {
+            restoreSystemOutput(rebuild = true)
+            return
+        }
+        if (returning) {
             resumeAfterConfiguration = playWhenReady
             return
         }
@@ -504,7 +498,7 @@ internal class UsbOutputCoordinator(
             }
             if (currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
             val status = stateRepository.snapshot()
-            if (status.phase == UsbOutputPhase.ACTIVE && synchronized(lock) { directPath }) {
+            if (status.phase == UsbOutputPhase.ACTIVE && directSelected) {
                 // The output stops its stream on pause, so nothing needs gating here.
                 publishDirect(UsbOutputPhase.APPLYING, "direct_usb.configured_not_playing")
                 return
@@ -524,7 +518,7 @@ internal class UsbOutputCoordinator(
             failClosed(UsbOutputFailure.TRIAL_ENDED, "strict_usb.trial_ended", origin = UsbOutputFailureOrigin.USER_PLAYBACK)
             return
         }
-        if (synchronized(lock) { directPath } && directRoute?.streaming == true &&
+        if (directRoute?.streaming == true &&
             stateRepository.snapshot().phase == UsbOutputPhase.APPLYING
         ) {
             publishDirectActiveIfPlaying()
@@ -585,10 +579,10 @@ internal class UsbOutputCoordinator(
     private fun reconcileInterruption() {
         if (closed || currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
         if (focusSuppressed || communicationActive) {
-            if (directPath || interrupted) interruptDirectOutput()
+            if (directSelected || interrupted) interruptDirectOutput()
         } else if (interrupted) {
             val resume = resumeAfterInterruption
-            if (returnTarget != null) {
+            if (returning) {
                 resumeAfterConfiguration = resume
                 return
             }
@@ -615,9 +609,9 @@ internal class UsbOutputCoordinator(
             interrupted = true
             resumeAfterInterruption = resume
         }
-        if (returnTarget != null || recoveryInProgress) return
-        if (directPath || route.streaming) {
-            returnDirect(route, UsbOutputMode.STRICT_BIT_PERFECT, resumeAfterInterruption, UsbOutputFailureOrigin.ROUTE_CHANGE, stopPlayer = false)
+        if (returning || recovering) return
+        if (directSelected) {
+            returnDirect(route, resumeAfterInterruption, UsbOutputFailureOrigin.ROUTE_CHANGE, stopPlayer = false)
         } else {
             publishDirect(UsbOutputPhase.APPLYING, "direct_usb.interrupted")
         }
@@ -669,13 +663,13 @@ internal class UsbOutputCoordinator(
             return
         }
         pendingOutputConsent = null
-        if (recoveryInProgress) {
+        if (recovering) {
             resumeAfterRecovery = resumeAfterRecovery || resume
             return
         }
         // Only an explicit player command changes the saved intent during an interruption.
         if (interrupted && (focusSuppressed || communicationActive)) return
-        if (returnTarget != null) return
+        if (returning) return
         val activePlayer = player
         val wasPlaying = activePlayer?.playWhenReady == true
         val scheduled = synchronized(lock) {
@@ -741,7 +735,7 @@ internal class UsbOutputCoordinator(
     }
 
     private fun reconfigureStrictOutput() {
-        if (closed || recoveryInProgress || interrupted || returnTarget != null || currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
+        if (closed || recovering || interrupted || returning || currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
         val generation = synchronized(lock) { configurationGeneration }
         val activePlayer = player ?: return
         updateSource(activePlayer.currentMediaItem)
@@ -759,7 +753,7 @@ internal class UsbOutputCoordinator(
         }
         fun selectPath(useDirect: Boolean) {
             if (useDirect) reconfigureDirectOutput(route, generation, activePlayer)
-            else if (synchronized(lock) { directPath }) returnDirectForOfficial(route)
+            else if (directSelected) returnDirectForOfficial(route)
             else reconfigureOfficialOutput(generation, activePlayer)
         }
         if (route.streaming || Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -896,8 +890,8 @@ internal class UsbOutputCoordinator(
     override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig): AudioOutput {
         val request = outputConfig.toPlatformFormat()
         val audioAttributes = outputConfig.audioAttributes.getPlatformAudioAttributes()
-        val outputMode = currentMode()
-        if (recoveryInProgress) return pendingStrictOutput(outputConfig)
+        val outputMode = synchronized(lock) { mode.takeIf { handoff == Handoff.NONE && !closed } }
+        if (outputMode == null) return pendingStrictOutput(outputConfig)
         if (outputMode == UsbOutputMode.SYSTEM) {
             return super.getAudioOutput(outputConfig)
         }
@@ -1395,6 +1389,8 @@ internal class UsbOutputCoordinator(
         },
         directDevice: String? = null,
         directDetails: DirectUsbDetails? = null,
+        handoffFailure: Boolean = false,
+        selectedDirectFailure: Boolean = false,
     ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post {
@@ -1409,13 +1405,15 @@ internal class UsbOutputCoordinator(
                     origin,
                     directDevice,
                     directDetails,
+                    handoffFailure,
+                    selectedDirectFailure,
                 )
             }
             return
         }
         val failedState = synchronized(lock) {
             if (
-                mode != UsbOutputMode.STRICT_BIT_PERFECT || closed ||
+                (mode != UsbOutputMode.STRICT_BIT_PERFECT && !handoffFailure) || closed ||
                 (expectedGeneration != null && configurationGeneration != expectedGeneration)
             ) {
                 return@synchronized null
@@ -1424,7 +1422,7 @@ internal class UsbOutputCoordinator(
                 device = device ?: selectedDevice,
                 sink = sink ?: selectedMixerFormat,
                 audioAttributes = audioAttributes ?: selectedAudioAttributes,
-                directDeviceName = directDevice ?: directDeviceName.takeIf { directPath },
+                directDeviceName = directDevice ?: directDeviceName.takeIf { directSelected || selectedDirectFailure },
             )
             configurationGeneration += 1
             selectedPlanGeneration = NO_GENERATION
@@ -1435,12 +1433,12 @@ internal class UsbOutputCoordinator(
             resumeAfterConfiguration = false
             playAwaitsAudioOutput = false
             queuedReconfigureGeneration = null
-            if (directPath) awaitingReattach = true
-            directPath = false
+            if (directSelected || selectedDirectFailure) awaitingReattach = true
             directOutputOpened = false
+            handoff = if (handoffFailure) Handoff.BLOCKED else Handoff.NONE
             state
         } ?: return
-        returnTarget = null
+        val failedGeneration = synchronized(lock) { configurationGeneration }
         pauseReleaseMonitor?.close()
         interrupted = false
         resumeAfterInterruption = false
@@ -1461,7 +1459,7 @@ internal class UsbOutputCoordinator(
             deviceName = failedState.device?.displayName() ?: failedState.directDeviceName,
             directDetails = directDetails,
         )
-        if (currentMode() == UsbOutputMode.STRICT_BIT_PERFECT) {
+        if (synchronized(lock) { !closed && configurationGeneration == failedGeneration }) {
             player?.run {
                 onPlayerStopping(false)
                 pause()
@@ -1473,18 +1471,18 @@ internal class UsbOutputCoordinator(
 
     private fun recoverBeforePlayback(origin: UsbOutputFailureOrigin): Boolean {
         val route = directRoute ?: return false
-        if (recoveryInProgress) return true
-        if (route.streaming || directPath || !route.recoveryPending) return false
-        recoveryInProgress = true
-        recoveryTarget = recoveryTarget ?: currentMode()
-        synchronized(lock) {
-            mode = UsbOutputMode.STRICT_BIT_PERFECT
+        if (recovering) return true
+        if (directSelected || !route.recoveryPending) return false
+        val generation = synchronized(lock) {
+            handoff = Handoff.RECOVERING
             configurationOrigin = origin
+            queuedReconfigureGeneration = null
+            ++configurationGeneration
         }
         resumeAfterRecovery = resumeAfterRecovery || player?.playWhenReady == true || resumeAfterConfiguration
         player?.let(::stopForOutputChange)
         publish(phase = UsbOutputPhase.APPLYING, decisionCode = "direct_usb.recovering")
-        attemptRecovery(route, mayRequestPermission = true)
+        attemptRecovery(route, generation, mayRequestPermission = true)
         return true
     }
 
@@ -1493,14 +1491,14 @@ internal class UsbOutputCoordinator(
         player.stop()
     }
 
-    private fun attemptRecovery(route: DirectUsbRoute, mayRequestPermission: Boolean) {
+    private fun attemptRecovery(route: DirectUsbRoute, generation: Long, mayRequestPermission: Boolean) {
         route.recover { result ->
-            if (closed) return@recover
+            if (!isCurrentHandoff(generation, Handoff.RECOVERING)) return@recover
             if (mayRequestPermission && result.code == "direct_usb.permission_required" &&
                 (configurationOrigin == UsbOutputFailureOrigin.USER_PLAYBACK ||
                     configurationOrigin == UsbOutputFailureOrigin.USER_MODE_CHANGE)) {
                 route.requestPermission(forRecovery = true) { granted ->
-                    if (closed) return@requestPermission
+                    if (!isCurrentHandoff(generation, Handoff.RECOVERING)) return@requestPermission
                     val stillPending = route.recoveryPending
                     if (!granted || !stillPending) {
                         resumeAfterRecovery = false
@@ -1508,26 +1506,24 @@ internal class UsbOutputCoordinator(
                         player?.pause()
                     }
                     if (granted || !stillPending) {
-                        attemptRecovery(route, mayRequestPermission = false)
+                        attemptRecovery(route, generation, mayRequestPermission = false)
                     } else {
-                        recoveryInProgress = false
+                        synchronized(lock) { handoff = Handoff.BLOCKED }
                         publish(phase = UsbOutputPhase.FAILED, failure = UsbOutputFailure.PLATFORM_ERROR,
                             decisionCode = "direct_usb.permission_denied", failureOrigin = configurationOrigin)
                     }
                 }
                 return@recover
             }
-            recoveryInProgress = false
             val resume = resumeAfterRecovery
             resumeAfterRecovery = false
             if (result.failure != null) {
-                failClosed(result.failure, result.code, origin = configurationOrigin)
+                failClosed(result.failure, result.code, origin = configurationOrigin, handoffFailure = true)
             } else {
-                val target = recoveryTarget
-                recoveryTarget = null
-                if (target == UsbOutputMode.SYSTEM) {
+                if (currentMode() == UsbOutputMode.SYSTEM) {
                     completeSystemOutput(rebuild = true, resume = resume)
                 } else {
+                    synchronized(lock) { handoff = Handoff.NONE }
                     scheduleReconfigure(resume = resume, origin = configurationOrigin)
                 }
             }
@@ -1538,7 +1534,7 @@ internal class UsbOutputCoordinator(
         returnedAfterPause = false
         val activePlayer = player
         val resume = activePlayer?.playWhenReady == true || synchronized(lock) { resumeAfterConfiguration }
-        val wasDirect = synchronized(lock) { directPath }
+        val wasDirect = directSelected
         val oldState = synchronized(lock) { FailedOutputState(selectedDevice, selectedMixerFormat) }
         detachRoutingListener()
         val cleanupSucceeded = synchronized(mixerMutationLock) {
@@ -1546,8 +1542,7 @@ internal class UsbOutputCoordinator(
                 false
             } else {
                 synchronized(lock) {
-                    directPath = false
-                    directOutputOpened = false
+                            directOutputOpened = false
                     selectedDevice = null
                     selectedProfiles = null
                     selectedMixerFormat = null
@@ -1565,16 +1560,16 @@ internal class UsbOutputCoordinator(
                 device = oldState.device,
                 sink = oldState.sink,
                 attemptMixerCleanup = false,
-                // Only requestMode() gets here, and it does not update configurationOrigin (#245).
-                origin = UsbOutputFailureOrigin.USER_MODE_CHANGE,
+                origin = configurationOrigin,
+                handoffFailure = true,
             )
             return
         }
         val route = directRoute
         // A recovery marker gates a transition from strict. Selecting an already active system
         // route starts no new playback and must leave both the player and the marker intact.
-        if (route != null && (wasDirect || route.streaming || (rebuild && route.recoveryPending))) {
-            returnDirect(route, UsbOutputMode.SYSTEM, resume, UsbOutputFailureOrigin.USER_MODE_CHANGE)
+        if (route != null && (wasDirect || (rebuild && route.recoveryPending))) {
+            returnDirect(route, resume, UsbOutputFailureOrigin.USER_MODE_CHANGE)
         } else {
             route?.release()
             completeSystemOutput(rebuild, resume)
@@ -1583,10 +1578,9 @@ internal class UsbOutputCoordinator(
 
     private fun completeSystemOutput(rebuild: Boolean, resume: Boolean, volumeRestoreFailed: Boolean = false) {
         synchronized(lock) {
-            mode = UsbOutputMode.SYSTEM
+            handoff = Handoff.NONE
             resumeAfterConfiguration = false
         }
-        saveMode(UsbOutputMode.SYSTEM)
         val activePlayer = player
         activePlayer?.setPreferredAudioDevice(null)
         activePlayer?.setHandleAudioBecomingNoisy(true)
@@ -1618,23 +1612,20 @@ internal class UsbOutputCoordinator(
 
     private fun returnDirectForOfficial(route: DirectUsbRoute) {
         val resume = synchronized(lock) { resumeAfterConfiguration } || player?.playWhenReady == true
-        returnDirect(route, UsbOutputMode.STRICT_BIT_PERFECT, resume, UsbOutputFailureOrigin.ROUTE_CHANGE)
+        returnDirect(route, resume, UsbOutputFailureOrigin.ROUTE_CHANGE)
     }
 
     private fun returnDirect(
         route: DirectUsbRoute,
-        target: UsbOutputMode,
         resume: Boolean,
         origin: UsbOutputFailureOrigin,
         stopPlayer: Boolean = true,
         pausedReturn: Boolean = false,
     ) {
-        if (returnTarget != null) return
+        if (returning) return
         pauseReleaseMonitor?.close()
-        returnTarget = target
         val generation = synchronized(lock) {
-            mode = UsbOutputMode.STRICT_BIT_PERFECT
-            directPath = false
+            handoff = Handoff.RETURNING
             directOutputOpened = false // The next output starts a new list of sources.
             resumeAfterConfiguration = resume
             configurationOrigin = origin
@@ -1645,20 +1636,20 @@ internal class UsbOutputCoordinator(
         // suppressed or backpressured until the existing focus owner can report a gain.
         if (stopPlayer) {
             player?.let(::stopForOutputChange)
-            publishReturning(target)
+            publishReturning()
         } else {
             publishDirect(UsbOutputPhase.APPLYING, "direct_usb.interrupted")
         }
         route.release { result ->
-            if (!isGenerationCurrent(generation)) return@release
-            val selected = returnTarget ?: return@release
-            returnTarget = null
+            if (!isCurrentHandoff(generation, Handoff.RETURNING)) return@release
+            val selected = currentMode()
+            if (selected == UsbOutputMode.STRICT_BIT_PERFECT) synchronized(lock) { handoff = Handoff.NONE }
             if (selected == UsbOutputMode.SYSTEM && result == DirectUsbReleaseResult.VOLUME_RESTORE_FAILED) {
                 completeSystemOutput(rebuild = true, resume = false, volumeRestoreFailed = true)
             } else if (result != DirectUsbReleaseResult.RELEASED || route.recoveryPending) {
                 synchronized(lock) { awaitingReattach = true }
                 val reason = route.lastCleanup?.firstFailure?.failureReason ?: DirectUsbFailure.Reason.USB_TRANSFER_FAILED
-                failClosed(UsbOutputFailure.PLATFORM_ERROR, reason.decisionCode(), origin = configurationOrigin)
+                failClosed(UsbOutputFailure.PLATFORM_ERROR, reason.decisionCode(), origin = configurationOrigin, handoffFailure = true)
             } else if (selected == UsbOutputMode.SYSTEM) {
                 completeSystemOutput(rebuild = true, resume = resumeAfterConfiguration)
             } else if (interrupted) {
@@ -1673,8 +1664,8 @@ internal class UsbOutputCoordinator(
         }
     }
 
-    private fun publishReturning(target: UsbOutputMode) {
-        val code = if (target == UsbOutputMode.SYSTEM) "direct_usb.returning_to_system" else "strict_usb.reconfiguration_requested"
+    private fun publishReturning() {
+        val code = if (currentMode() == UsbOutputMode.SYSTEM) "direct_usb.returning_to_system" else "strict_usb.reconfiguration_requested"
         publishDirect(UsbOutputPhase.APPLYING, code)
     }
 
@@ -1708,7 +1699,7 @@ internal class UsbOutputCoordinator(
             if (!isGenerationCurrent(generation)) return@inspect
             inspectingGeneration = NO_GENERATION
             if (focusSuppressed || communicationActive) {
-                if (!directPath && !route.streaming) route.release()
+                if (!route.streaming) route.release()
                 interruptDirectOutput()
                 return@inspect
             }
@@ -1794,9 +1785,7 @@ internal class UsbOutputCoordinator(
     ) {
         val installed = synchronized(lock) {
             if (!isGenerationCurrentLocked(generation)) return@synchronized false
-            directPath = true
             directDeviceName = inspection.deviceName
-            directPlan = inspection.plan
             true
         }
         if (!installed) return
@@ -1830,7 +1819,7 @@ internal class UsbOutputCoordinator(
             directAttemptGeneration = NO_GENERATION
             if (failure != null) {
                 val (reason, code) = failure.toStrictFailure()
-                failClosed(reason, code, expectedGeneration = generation, directDetails = route.detailsFor(failure))
+                failClosed(reason, code, expectedGeneration = generation, directDetails = route.detailsFor(failure), selectedDirectFailure = true)
                 return@takeOver
             }
             // AudioManager may already list the mixer before its added callback is delivered.
@@ -1863,7 +1852,6 @@ internal class UsbOutputCoordinator(
         val origin = synchronized(lock) {
             configurationGeneration++
             resumeAfterConfiguration = false
-            directPath = false
             directOutputOpened = false
             awaitingReattach = true
             configurationOrigin
@@ -1892,7 +1880,7 @@ internal class UsbOutputCoordinator(
     /** Playback-thread delivery evidence belongs to the current period and output, not the retained session. */
     private fun publishDirectActiveIfPlaying() {
         val route = directRoute ?: return
-        if (!synchronized(lock) { directPath } || !route.streaming || currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
+        if (!route.streaming || currentMode() != UsbOutputMode.STRICT_BIT_PERFECT) return
         if (stateRepository.snapshot().phase == UsbOutputPhase.FAILED) return
         val activePlayer = player ?: return
         val timeline = activePlayer.currentTimeline
@@ -1902,21 +1890,25 @@ internal class UsbOutputCoordinator(
         // apart, in either order. Either way one item hands over to the next without a gap (A1, #314).
         val delivering = playing != null && (playing.period == period || playing.followsPeriod == period ||
             directSources.any { it.followsToken === playing.token && it.period == period })
-        val active = !interrupted && directOutputOpened && delivering &&
+        val confirmedPlan = route.currentWirePlan
+        val active = confirmedPlan != null && !interrupted && directOutputOpened && delivering &&
             activePlayer.playWhenReady && activePlayer.playbackState != Player.STATE_IDLE && activePlayer.playbackState != Player.STATE_ENDED
         publishDirect(
             if (active) UsbOutputPhase.ACTIVE else UsbOutputPhase.APPLYING,
             if (active) "direct_usb.active" else "direct_usb.configured_not_playing",
+            plan = confirmedPlan,
         )
     }
 
-    private fun publishDirect(phase: UsbOutputPhase, code: String, source: SourcePcmFormat? = sourceFormat) {
-        val (name, plan) = synchronized(lock) { directDeviceName to directPlan }
+    private fun publishDirect(
+        phase: UsbOutputPhase, code: String, source: SourcePcmFormat? = sourceFormat,
+        plan: StreamingPlan? = directRoute?.currentWirePlan,
+    ) {
         publish(
             phase = phase,
             source = source,
             decisionCode = code,
-            deviceName = name,
+            deviceName = directDeviceName,
             directDetails = plan?.let { DirectUsbDetails(wireSampleRateHz = it.sampleRateHz, wireBitDepth = it.bitResolution) },
         )
     }
@@ -1942,7 +1934,6 @@ internal class UsbOutputCoordinator(
         publish(
             phase = UsbOutputPhase.SYSTEM,
             decisionCode = if (volumeRestoreFailed) SYSTEM_USB_VOLUME_NOT_RESTORED else SYSTEM_AUDIO_ROUTE,
-            explicitMode = UsbOutputMode.SYSTEM,
             deviceName = if (volumeRestoreFailed) synchronized(lock) { directDeviceName } else null,
         )
     }
@@ -1954,7 +1945,6 @@ internal class UsbOutputCoordinator(
         source: SourcePcmFormat? = null,
         sink: PlatformPcmFormat? = null,
         decisionCode: String,
-        explicitMode: UsbOutputMode? = null,
         failureOrigin: UsbOutputFailureOrigin? = null,
         deviceName: String? = device?.displayName(),
         directDetails: DirectUsbDetails? = null,
@@ -1963,7 +1953,7 @@ internal class UsbOutputCoordinator(
         val status = synchronized(lock) {
             statusGeneration += 1
             UsbOutputStatus(
-                mode = explicitMode ?: mode,
+                mode = mode,
                 phase = phase,
                 failure = failure,
                 deviceName = deviceName,
@@ -1985,6 +1975,10 @@ internal class UsbOutputCoordinator(
     }
 
     private fun currentMode(): UsbOutputMode = synchronized(lock) { mode }
+
+    private fun isCurrentHandoff(generation: Long, expected: Handoff): Boolean = synchronized(lock) {
+        !closed && handoff == expected && configurationGeneration == generation
+    }
 
     private fun isGenerationCurrent(generation: Long): Boolean = synchronized(lock) {
         isGenerationCurrentLocked(generation)
@@ -2049,6 +2043,8 @@ internal class UsbOutputCoordinator(
                 decisionCode = "strict_usb.service_stopped",
                 failureOrigin = UsbOutputFailureOrigin.SERVICE_STOP,
             )
+        } else if (stateRepository.snapshot().phase == UsbOutputPhase.APPLYING) {
+            publishSystem()
         }
         player = null
     }

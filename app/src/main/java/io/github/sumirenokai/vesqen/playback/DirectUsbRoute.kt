@@ -1,6 +1,7 @@
 package io.github.sumirenokai.vesqen.playback
 
 import android.app.PendingIntent
+import android.net.Uri
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -56,7 +57,6 @@ internal sealed interface DirectUsbInspection {
     /** One USB audio device with permission, and a plan that carries the source. */
     data class Ready(
         val deviceName: String,
-        val plan: StreamingPlan,
         val needsFixedVolumeConsent: UsbDeviceIdentity? = null,
     ) : DirectUsbInspection
 
@@ -204,7 +204,7 @@ internal data class DirectUsbRecoveryResult(
 internal interface DirectUsbRoute {
     interface Listener {
         fun onReleased(cleanup: CleanupRecord) = Unit
-        fun onReconfigured(plan: StreamingPlan) = Unit
+        fun onWirePlanChanged() = Unit
 
         /**
          * The route has posted a new output to the main thread. Register it before the next failure
@@ -229,6 +229,12 @@ internal interface DirectUsbRoute {
 
     /** From a finished takeover until release. The selecting sink reads it on the playback thread. */
     val streaming: Boolean
+
+    /** Main thread: an inspected connection or a session is currently selected for the own route. */
+    val hasSelectedDevice: Boolean
+
+    /** Hardware-confirmed format. Null while waiting for a stream, reconfiguring or releasing. */
+    val currentWirePlan: StreamingPlan?
 
     /** A current or unresolved takeover must give the device back before Android can play. */
     val recoveryPending: Boolean
@@ -338,8 +344,8 @@ internal class AndroidDirectUsbRoute(
 
     private class Prepared(
         val device: UsbDevice, val connection: UsbDeviceConnection, val configuration: UsbConfiguration, val function: UacFunction,
-        /** USB control publishes reconfigurations; the main looper and renderer each read the current immutable plan. */
-        @Volatile var plan: StreamingPlan,
+        /** Descriptor proposal for the initial takeover. Only the session confirms an active wire format. */
+        val initialPlan: StreamingPlan,
         val speed: UsbBusSpeed, val source: SourcePcmFormat,
     )
 
@@ -362,10 +368,10 @@ internal class AndroidDirectUsbRoute(
     private var session: DirectUsbSession? = null
 
     /** What [readings] reports, set once a takeover is ready and cleared on release. */
-    private class StreamingFacts(
+    private class StreamingOutput(
         val session: DirectUsbSession,
         val device: UsbDeviceIdentity,
-        @Volatile var plan: StreamingPlan,
+        val provider: DirectUsbAudioOutputProvider,
         val function: UacFunction,
         @Volatile var volume: Int?,
     )
@@ -380,11 +386,9 @@ internal class AndroidDirectUsbRoute(
     private var volumeWaiting: Int? = null
 
     @Volatile
-    private var streamingFacts: StreamingFacts? = null
-    private var permissionCallback: ((Boolean) -> Unit)? = null
-
-    @Volatile
-    private var sessionProvider: DirectUsbAudioOutputProvider? = null
+    private var streamingOutput: StreamingOutput? = null
+    private data class PermissionRequest(val uri: Uri, val device: UsbDeviceIdentity, val reply: (Boolean) -> Unit)
+    private var permissionRequest: PermissionRequest? = null
 
     @Volatile
     private var configuringSource: TelemetrySourceFacts? = null
@@ -397,18 +401,25 @@ internal class AndroidDirectUsbRoute(
 
     override fun invalidateOutput() { outputGeneration++ }
 
-    @Volatile
-    override var streaming = false
-        private set
+    override val streaming: Boolean get() = streamingOutput != null
+    override val hasSelectedDevice: Boolean get() = prepared != null || session != null
+    override val currentWirePlan: StreamingPlan? get() = streamingOutput?.session?.wirePlan
+
+    private val DirectUsbSession.wirePlan: StreamingPlan?
+        get() = (state as? DirectUsbSession.State.Streaming)?.plan
 
     @Volatile
     override var listener: DirectUsbRoute.Listener? = null
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val callback = permissionCallback ?: return
-            permissionCallback = null
-            callback(intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+            val request = permissionRequest ?: return
+            if (intent.data != request.uri) return
+            permissionRequest = null
+            val device = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            val granted = device?.identity() == request.device &&
+                intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            request.reply(granted)
         }
     }
 
@@ -437,7 +448,8 @@ internal class AndroidDirectUsbRoute(
     }
 
     init {
-        ContextCompat.registerReceiver(appContext, permissionReceiver, IntentFilter(ACTION_PERMISSION), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(appContext, permissionReceiver,
+            IntentFilter(ACTION_PERMISSION).apply { addDataScheme(PERMISSION_SCHEME) }, ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(
             appContext,
             topologyReceiver,
@@ -448,7 +460,7 @@ internal class AndroidDirectUsbRoute(
     }
 
     override val provider: AudioOutputProvider = object : AudioOutputProvider {
-        private fun current() = sessionProvider
+        private fun current() = streamingOutput?.provider
 
         override fun getFormatSupport(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.FormatSupport =
             current()?.getFormatSupport(formatConfig)
@@ -596,9 +608,14 @@ internal class AndroidDirectUsbRoute(
             checkNotNull(device)
             val held = prepared
             if (held != null && streaming && held.device.identity() == device.identity()) {
-                val plan = held.plan
-                if (plan.carries(source)) {
-                    return@probeOnControl onDone(Result.success(DirectUsbInspection.Ready(device.displayName(), plan)))
+                val current = checkNotNull(streamingOutput).session
+                val plan = when (val state = current.state) {
+                    is DirectUsbSession.State.Streaming -> state.plan.takeIf { it.carries(source) }
+                    DirectUsbSession.State.Reconfiguring -> held.planForSource(source, current)
+                    else -> null
+                }
+                if (plan != null) {
+                    return@probeOnControl onDone(Result.success(DirectUsbInspection.Ready(device.displayName())))
                 }
             }
             releaseOutput()
@@ -664,7 +681,7 @@ internal class AndroidDirectUsbRoute(
                         is UsbPlaybackVolume.Master -> null
                     }
                     onPrepared(Prepared(device, connection, configuration, preflight.function, preflight.plan, preflight.speed, source))
-                    return DirectUsbInspection.Ready(name, preflight.plan, needsConsent)
+                    return DirectUsbInspection.Ready(name, needsConsent)
                 }
                 StreamPreflight.NoPlaybackFunction ->
                     return DirectUsbInspection.Refused("no_playback_function", deviceName = name)
@@ -677,18 +694,21 @@ internal class AndroidDirectUsbRoute(
     }
 
     override fun requestPermission(forRecovery: Boolean, onResult: (granted: Boolean) -> Unit) {
+        permissionRequest = null
         val requested = try {
-            requestDevicePermission(forRecovery)
+            requestDevicePermission(forRecovery, onResult)
         } catch (_: SecurityException) {
             false
         } catch (_: IllegalStateException) {
             false
         }
-        // The permission broadcast is delivered on this same main looper.
-        if (requested) permissionCallback = onResult else onResult(false)
+        if (!requested) {
+            permissionRequest = null
+            onResult(false)
+        }
     }
 
-    private fun requestDevicePermission(forRecovery: Boolean): Boolean {
+    private fun requestDevicePermission(forRecovery: Boolean, onResult: (Boolean) -> Unit): Boolean {
         val candidates = usbManager.deviceList.values.filter(UsbDevice::isUsbAudioDevice)
         val device = if (forRecovery) {
             val saved = markers.recoveryRecord()?.device ?: return false
@@ -696,14 +716,17 @@ internal class AndroidDirectUsbRoute(
         } else {
             candidates.singleOrNull()
         } ?: return false
+        // Intent data participates in PendingIntent identity, including after service recreation.
+        val uri = Uri.fromParts(PERMISSION_SCHEME, java.util.UUID.randomUUID().toString(), null)
+        permissionRequest = PermissionRequest(uri, device.identity(), onResult)
         usbManager.requestPermission(
             device,
             // Mutable: the system adds the device and the answer to this intent.
             PendingIntent.getBroadcast(
                 appContext,
                 0,
-                Intent(ACTION_PERMISSION).setPackage(appContext.packageName),
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                Intent(ACTION_PERMISSION, uri).setPackage(appContext.packageName),
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_ONE_SHOT,
             ),
         )
         return true
@@ -742,47 +765,27 @@ internal class AndroidDirectUsbRoute(
                 override fun onFailed(failure: DirectUsbFailure) {
                     main.post { if (session === next) listener?.onFailed(failure) }
                 }
-                override fun onReconfigured(plan: StreamingPlan) {
-                    target.plan = plan
-                    main.post {
-                        if (session !== next) return@post
-                        streamingFacts?.plan = plan
-                        listener?.onReconfigured(plan)
-                    }
+                override fun onReconfiguring() = notifyWirePlanChanged()
+
+                override fun onReconfigured(plan: StreamingPlan) = notifyWirePlanChanged()
+
+                private fun notifyWirePlanChanged() {
+                    main.post { if (session === next) listener?.onWirePlanChanged() }
                 }
             },
         )
         session = next
         onPreparedDetach = null // From now on the session reports detach and owns the connection.
-        next.takeOver(target.plan, volumeMemory.startVolume(identity), volumeMemory.fixedVolumeConfirmed(identity)) { result ->
+        next.takeOver(target.initialPlan, volumeMemory.startVolume(identity), volumeMemory.fixedVolumeConfirmed(identity)) { result ->
             main.post {
                 if (session !== next) return@post
                 when (result) {
                     is DirectUsbSession.Takeover.Ready -> {
-                        streamingFacts = StreamingFacts(
-                            next, identity, target.plan, target.function, result.volumeNow,
-                        )
-                        val level = result.volumeNow
-                        if (level == null) {
-                            volumes.publish(null, fixed = true)
-                        } else {
-                            val range = checkNotNull(next.volumeRange)
-                            volumes.publish(DirectUsbVolume(level, range.minimum, range.maximum, range.resolution))
-                        }
-                        sessionProvider = DirectUsbAudioOutputProvider(
-                            target.plan,
+                        val outputs = DirectUsbAudioOutputProvider(
+                            target.initialPlan,
                             openOutput = next::openOutput,
                             openPlannedOutput = next::openOutput,
-                            planForSource = { source ->
-                                val activePlan = target.plan
-                                if (activePlan.carries(source)) activePlan else {
-                                    WIRE_DEPTHS.asSequence().filter { it >= source.bitDepth }.mapNotNull { bits ->
-                                        (StreamingPlanner.plan(
-                                            target.function, target.speed, source.sampleRateHz, bits, next.clockRates,
-                                        ) as? StreamingPlanResult.Planned)?.plan
-                                    }.firstOrNull { it.carries(source) }
-                                }
-                            },
+                            planForSource = { source -> target.planForSource(source, next) },
                             source = { configuringSource },
                             onFailure = { failure ->
                                 val details = configuringSource?.toDirectDetails()?.withOffer(target.function, next.clockRates)
@@ -810,7 +813,14 @@ internal class AndroidDirectUsbRoute(
                                 )
                             },
                         )
-                        streaming = true
+                        streamingOutput = StreamingOutput(next, identity, outputs, target.function, result.volumeNow)
+                        val level = result.volumeNow
+                        if (level == null) {
+                            volumes.publish(null, fixed = true)
+                        } else {
+                            val range = checkNotNull(next.volumeRange)
+                            volumes.publish(DirectUsbVolume(level, range.minimum, range.maximum, range.resolution))
+                        }
                         onDone(null)
                     }
                     is DirectUsbSession.Takeover.Failed -> {
@@ -825,10 +835,17 @@ internal class AndroidDirectUsbRoute(
         }
     }
 
+    private fun Prepared.planForSource(source: SourcePcmFormat, owner: DirectUsbSession): StreamingPlan? {
+        owner.wirePlan?.takeIf { it.carries(source) }?.let { return it }
+        return WIRE_DEPTHS.asSequence().filter { it >= source.bitDepth }.mapNotNull { bits ->
+            (StreamingPlanner.plan(function, speed, source.sampleRateHz, bits, owner.clockRates) as? StreamingPlanResult.Planned)?.plan
+        }.firstOrNull { it.carries(source) }
+    }
+
     override fun readings(): DirectUsbReadings? {
-        val facts = streamingFacts ?: return null
+        val facts = streamingOutput ?: return null
+        val plan = facts.session.wirePlan ?: return null
         val totals = facts.session.totals()
-        val plan = facts.plan
         return DirectUsbReadings(
             sampleRateHz = plan.sampleRateHz,
             bitDepth = plan.bitResolution,
@@ -847,7 +864,7 @@ internal class AndroidDirectUsbRoute(
 
     /** Main thread. The device's read-back, not the request, is what gets published and remembered. */
     private fun setVolume(target: Int) {
-        val facts = streamingFacts ?: return
+        val facts = streamingOutput ?: return
         if (facts.volume == null) return
         if (volumeInFlight) {
             volumeWaiting = target
@@ -859,7 +876,7 @@ internal class AndroidDirectUsbRoute(
                 volumeInFlight = false
                 val waiting = volumeWaiting
                 volumeWaiting = null
-                if (streamingFacts === facts && readBack != null) {
+                if (streamingOutput === facts && readBack != null) {
                     facts.volume = readBack
                     volumes.state.value?.let { volumes.publish(it.copy(current = readBack), settled = waiting == null) }
                     volumeMemory.remember(facts.device, readBack)
@@ -870,6 +887,7 @@ internal class AndroidDirectUsbRoute(
     }
 
     override fun release(onReleased: ((DirectUsbReleaseResult) -> Unit)?) {
+        permissionRequest = null
         inspectionGeneration++
         releaseOutput()
         if (onReleased != null) releases.await { sessionResult ->
@@ -887,11 +905,9 @@ internal class AndroidDirectUsbRoute(
     }
 
     private fun releaseOutput() {
-        streamingFacts = null
+        streamingOutput = null
         volumeWaiting = null
         volumes.publish(null)
-        streaming = false
-        sessionProvider = null
         val current = session
         session = null
         val held = prepared
@@ -928,6 +944,7 @@ internal class AndroidDirectUsbRoute(
         // Cleanup retries must survive PlaybackService destruction. The executor starts on first use.
         val sharedControl = Executors.newSingleThreadScheduledExecutor { Thread(it, "usb-control") }
         const val ACTION_PERMISSION = "io.github.sumirenokai.vesqen.playback.USB_PERMISSION"
+        const val PERMISSION_SCHEME = "vesqen-usb-permission"
 
         val WIRE_DEPTHS = listOf(32, 24, 16)
     }

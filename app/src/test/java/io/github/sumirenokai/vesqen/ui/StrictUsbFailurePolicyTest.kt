@@ -69,4 +69,14 @@ class StrictUsbFailurePolicyTest {
         assertTrue(strictUsbSwitchEnabled(canSetMode = true, platformUnavailable = false, strictOn = false))
         assertFalse(strictUsbSwitchEnabled(canSetMode = false, platformUnavailable = false, strictOn = true))
     }
+
+    @Test fun `failure to release a DAC does not advise switching to the already selected system output`() {
+        val status = UsbOutputStatus(
+            mode = UsbOutputMode.SYSTEM,
+            phase = UsbOutputPhase.FAILED,
+            failure = UsbOutputFailure.PLATFORM_ERROR,
+            decisionCode = "direct_usb.usb_transfer_failed",
+        )
+        assertFalse(status.dialogAddsGenericAdvice())
+    }
 }

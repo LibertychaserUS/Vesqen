@@ -7,7 +7,7 @@
 1. 严格模式下送到 DAC 的样本值须与原文件的无损 PCM 一致。无法证明时停止输出，不回退到系统混音。
 2. 提取、解码、队列和媒体会话继续由 Media3 负责，普通输出继续使用 `DefaultAudioSink`。严格模式在 Sink 这一层使用范围受限的实现（见"样本完整性"），但不修改 Media3 源码，也不进行 M6 的内核替换。
 3. 官方通道可用时优先使用官方通道。
-4. `UsbOutputCoordinator` 仍是严格输出状态的唯一所有者。所有触发来源都进入同一个判定流程，界面、`PlaybackSnapshot` 和 `PlaybackTelemetry` 读取同一份状态。
+4. `UsbOutputCoordinator` 保存用户选择，协调 USB 交接并发布 `UsbOutputStatus`。自有输出的 provider 由路由发布，已生效的线格式由 session 确认。界面、媒体会话和遥测消费这些状态的快照。
 5. 普通播放不加载 native 库，也不调用 USB Host API。
 6. USB 设备提供的数据一律视为不可信输入。描述符在 Kotlin 中解析，native 层只接收校验过的配置。
 7. Media3 播放线程上不得执行没有上限的等待，包括控制请求和线程 join。
@@ -17,10 +17,10 @@
 ```mermaid
 flowchart TD
     Player["ExoPlayer<br/>提取、解码、队列"] --> Guard["AudioSink 层<br/>普通输出：DefaultAudioSink<br/>严格模式：StrictPcmAudioSink（D9）"]
-    Guard --> Coordinator["UsbOutputCoordinator<br/>AudioOutputProvider，状态唯一所有者"]
+    Guard --> Coordinator["UsbOutputCoordinator<br/>AudioOutputProvider、模式选择与交接"]
     Coordinator -->|系统输出| Track["AudioTrack<br/>系统混音"]
     Coordinator -->|官方通道| Gated["StrictGatedAudioOutput<br/>官方 bit-perfect mixer"]
-    Coordinator -->|自有输出| Direct["DirectUsbAudioOutput<br/>ExactPcmConverter"]
+    Guard -->|自有输出| Direct["DirectUsbAudioOutput<br/>ExactPcmConverter"]
     Coordinator -.->|接管、配置、释放| Session
 
     subgraph Engine[":usb-engine"]
@@ -38,11 +38,12 @@ flowchart TD
     Gated --> Android
 ```
 
-运行时分为三个部分：
+运行时各线程的职责如下。
 
 | 部分 | 运行位置 | 内容 |
 | --- | --- | --- |
-| 控制面 | Kotlin，专用单线程 `usb-control` | USB 权限、打开设备、解析描述符、声明接口、`setInterface()`、时钟和音量的控制请求。这些都可以使用 Java API。 |
+| 播放协调 | Kotlin，服务主线程 | 保存用户选择，处理权限结果、焦点和插拔，接收仍属当前配置的检查结果，发起接管或归还，向界面和媒体会话发布证据。 |
+| 控制面 | Kotlin，专用单线程 `usb-control` | 枚举设备、核对权限、打开连接、解析描述符、查询总线速度和活动配置，执行接口、时钟及音量控制请求，归还设备。 |
 | 格式转换 | Kotlin，Media3 播放线程 | 把 Media3 交来的 PCM 转为 DAC 格式并校验。 |
 | 数据面 | C++，专用 native 线程，不附加到 JVM | 环形缓冲、等时 URB 的提交和回收、反馈、逐包错误和计数。Java API 不支持等时传输，这一部分只能在 native 实现。 |
 
@@ -54,7 +55,7 @@ flowchart TD
 | --- | --- | --- |
 | `StrictPcmAudioSink` | `:app`，新增（D9） | 严格模式下把 PCM 不经处理写入 `AudioOutput`，避开 Media3 的淡入（见"样本完整性"）。普通输出仍使用 `DefaultAudioSink`，由一个按模式选择的外层切换，切换只发生在现有的 `stop()` 加 `prepare()` 重建时。 |
 | `UsbOutputStrategyResolver` | `:app`，修改 | 纯策略判断。结果增加路径：官方通道或自有输出。 |
-| `UsbOutputCoordinator` | `:app`，修改 | 模式、generation、统一判定、状态发布和失败关闭。自有路径的细节委托给 `DirectUsbSession`，不继续把逻辑堆入这个类。修改前先补单元测试（M7-0）。 |
+| `UsbOutputCoordinator` | `:app`，修改 | 保存模式、管理配置世代和出声门禁、发布状态和失败原因。自有路径的细节委托给 `DirectUsbSession`，不继续把逻辑堆入这个类。修改前先补单元测试（M7-0）。 |
 | `DirectUsbAudioOutput` | `:app`，新增 | 实现 Media3 的 `AudioOutput`。 |
 | `ExactPcmConverter` | `:usb-engine` 的 `usb/pcm` 包 | 自有输出对 PCM 样本做精确转换和校验。 |
 | `UsbAttachActivity` | `:app`，新增 | 接收系统的 USB 插入事件（D8），不显示界面。 |
@@ -178,17 +179,11 @@ M7-4 要注意：Media3 会在当前曲目播完前为下一首配置输出，�
 
 `vesqen.directUsb` 的做法与 `vesqen.premiumEnforced` 相同，由构建配置决定。M7 合入 `master` 后默认关闭，到 2.0.0-beta.1 时开启。
 
-## 统一判定
+## 模式选择、检查和归还
 
-所有 USB 和焦点事件都进入 Coordinator 的同一个幂等流程 `reconcile()`。它用 `UsbManager.deviceList` 和 `hasPermission()` 重新确认事实，不信任事件本身携带的设备参数。
+服务启动、用户切换模式或播放、曲目变更和设备事件由 `UsbOutputCoordinator` 的对应入口处理。严格模式合并同一轮待执行的重新配置。自有通道检查在 `usb-control` 上重新读取设备列表和权限，主线程只接纳当前配置世代的结果。发现多台 USB 音频设备时拒绝接管。
 
-入口：服务启动、模式切换、用户播放、USB 权限结果、`ACTION_USB_DEVICE_ATTACHED` 和 `ACTION_USB_DEVICE_DETACHED` 广播、`UsbAttachActivity` 的信号、`onAudioDevicesAdded()`、`onPlaybackSuppressionReasonChanged()`、暂停超时。
-
-接管须同时满足：严格模式；用户有播放意图（`playWhenReady`）；`playbackSuppressionReason` 为 none；只有一台 USB 音频设备；已有 USB 权限。
-
-- 路由增加只更新设备事实，不能单独触发接管。
-- `reconcile()` 不改变 `playWhenReady`，也不启动服务或后台播放。
-- 状态中保存 `releaseCause`，用于说明 DAC 为何已被归还。
+具备能力的设备可以先显示可用。用户有播放意图、权限与所需确认齐备、焦点和通信状态允许时才能接管。在归还过程中，新的模式选择立即保存并显示；播放器的播放或暂停操作更新待执行意图。归还结束后按最新选择继续。交接失败保留静音与失败原因；用户重试后重新核对设备或 mixer 清理结果。
 
 ### 4a 的实现（2026-11-07）
 
@@ -229,7 +224,7 @@ M7-4 的第一步只接入自有输出，全部放在构建开关 `vesqen.direct
 | --- | --- | --- |
 | 长期失去焦点 | `playWhenReady` 变为 false | 立即释放 DAC，其他应用可以使用。 |
 | 暂时失去焦点（来电、语音助手） | `playWhenReady` 不变，`playbackSuppressionReason` 变为暂时失去焦点 | 经 `onPlaybackSuppressionReasonChanged()` 释放 DAC，`releaseCause` 记为暂时失去焦点。路由变化（包括系统重新添加 USB 路由）不满足接管条件，不会被抢回。 |
-| 重新获得焦点 | `playbackSuppressionReason` 恢复为 none | `reconcile()` 重新接管，沿用现有的 `stop()` 加 `prepare()` 重建输出，然后恢复播放。在途的音频已被取消，因此不续用旧 epoch。 |
+| 重新获得焦点 | `playbackSuppressionReason` 恢复为 none | 协调器按最新播放意图安排重新配置，沿用现有的 `stop()` 加 `prepare()` 重建输出，然后恢复播放。在途的音频已被取消，因此不续用旧 epoch。 |
 | 可以压低音量（duck） | Android 8 起通常由系统在混音器中处理（现有 `AppSegmentAssessment` 的注释，2026-10-04 决定）；自有输出没有 `AudioTrack`，系统无从作用 | 继续播放，样本不变，`ACTIVE` 不变。如果 duck 系数到达 `setVolume()`，记录后忽略（待实测）。 |
 
 duck 时不暂停的原因：通知音通常只请求 duck，它们不影响 DAC 上的样本，每条通知都暂停音乐过于打扰。接管期间这些声音通常听不到（见"接管与释放"的设计要点）。
@@ -487,27 +482,17 @@ iQOO 9 的 ROM 在接管期间息屏 23 秒后冻结应用，USB 数据随之停
 
 ## 状态与失败原因
 
-`UsbOutputPhase` 不变。`UsbOutputStatus` 增加 `path`（`OFFICIAL_MIXER` 或 `DIRECT_USB_HOST`）和 `streamContinuity`。Session Bundle 中没有这些字段时，按官方通道读取，以兼容进程内外版本不一致的情况。`ACTIVE` 的条件见 [M7 开发清单的声明边界](M7_IMPLEMENTATION_PLAN.md#声明边界)。
-
-失败原因沿用官方路径的机制（`usb_failure_*`，目前 21 条），不另建展示方式（#71 2026-11-02）。每个环节对应的取值：
-
-| 环节 | 新增 | 复用现有 |
+| 状态 | 写入方 | 读取依据 |
 | --- | --- | --- |
-| USB Host 权限 | `USB_PERMISSION_DENIED` | `USB_HOST_UNAVAILABLE` |
-| 设备枚举与生命周期 | `DIRECT_DEVICE_AMBIGUOUS`、`USB_OPEN_FAILED`、`INTERFACE_CLAIM_FAILED` | `NO_USB_AUDIO_DEVICE`、`DEVICE_DISCONNECTED` |
-| UAC 版本与接口、endpoint | `DESCRIPTOR_UNSUPPORTED` | |
-| 格式协商 | `NO_MATCHING_DIRECT_FORMAT`、`SAMPLE_RATE_SET_FAILED`、`SAMPLE_RATE_READBACK_MISMATCH`、`DECODER_PRECISION_LOST` | `SOURCE_FORMAT_UNKNOWN`、`SOURCE_FORMAT_UNSUPPORTED` |
-| 音量 | `VOLUME_CONTROL_FAILED` | |
-| 传输与缓冲 | `USB_TRANSFER_FAILED`、`PCM_NOT_EXACT` | |
-| 时钟与反馈 | `FEEDBACK_UNSUPPORTED`、`FEEDBACK_TIMEOUT`、`FEEDBACK_OUT_OF_RANGE` | |
-| 设备组合不在支持范围内 | `DEVICE_NOT_SUPPORTED` | |
-| 引擎 | `USB_ENGINE_UNAVAILABLE` | |
-| 无法确定环节 | | `PLATFORM_ERROR`，说明中写明无法确定 |
+| 用户选择的模式 | `UsbOutputCoordinator.requestMode`，服务主线程 | 选择保存在原有偏好键，`UsbOutputStatus.mode` 和设置单选项始终反映该选择。 |
+| 系统输出能否放行 | `UsbOutputCoordinator`，服务主线程 | renderer 在同一把锁下读取模式和交接状态；归还、恢复以及阻塞性清理失败期间，`StrictGatedAudioOutput.write` 对每一帧施加背压。 |
+| 自有 sink 是否可选 | `AndroidDirectUsbRoute`，服务主线程 | 接管完成后发布含 provider 的当前 session 输出，在归还开始时撤回。只检查成功的连接可以显示可用。 |
+| DAC 已确认的线格式 | `DirectUsbSession`，USB 控制线程 | `State.Streaming(plan)` 是当前格式的依据。重新配置期间撤回旧格式，成功后发布新格式；初次描述符规划和 renderer 批准的下一段格式仅用于后续操作。 |
+| 当前曲目是否实际输出 | `UsbOutputCoordinator`，服务主线程 | 当前 period 的首帧交付、播放请求、播放器状态及有效通道共同决定 `ACTIVE`。暂停、空队列、结束或尚未交付帧时收回该声明。 |
 
-兼容性要求：
+`UsbOutputStatus` 经媒体会话 Bundle 传递用户选择、phase、decisionCode、failure 和清理详情。系统输出在等待归还或恢复时为 `SYSTEM + APPLYING`，阻塞性失败为 `SYSTEM + FAILED`；两种组合均不声明当前输出。清理完成后才允许系统输出。若接口已安全归还且仅硬件音量恢复失败，保留系统选择，暂停播放并提示用户确认音量。严格模式的设备能力、接管、交付和外部验证保持各自的证据边界。参见 [M7 开发清单](M7_IMPLEMENTATION_PLAN.md#声明边界)。
 
-- 新的失败原因和字段进入设备报告时，须先更新 `contracts/device-report/vocabulary.json` 并部署服务端，再发布应用。
-- `OutputVerificationRecord` 增加路径字段，官方通道的验证记录不能证明自有输出，反之亦然。没有该字段的旧记录按官方通道处理。
+自有通道沿用 `UsbOutputFailure` 的分类，使用 `direct_usb.*` decisionCode 表明具体原因。例如拔出设备使用 `DEVICE_DISCONNECTED`，格式不支持使用 `SOURCE_FORMAT_UNSUPPORTED`，接口或传输失败使用 `PLATFORM_ERROR` 并附具体 decisionCode。官方通道继续沿用各自的 mixer、格式和路由失败类型。对设备报告开放新词条时须同步既有报告契约。当前外部验证记录只匹配官方 mixer 的有效输出。
 
 ## 安全与隐私
 
@@ -527,7 +512,7 @@ iQOO 9 的 ROM 在接管期间息屏 23 秒后冻结应用，USB 数据随之停
 | `UacControlClient` | JVM 单元测试，使用假 USB 传输 | UAC1 和 UAC2 的请求流程；固定时钟；只读音量；设置和读回失败 |
 | `DirectUsbSession` | JVM 单元测试，使用假 USB 传输 | 可继续的清理失败和安全屏障分开；回收确认超时、拔出时各资源的归属；接管标记的保留和清除；状态转换；过期回调 |
 | `DirectUsbAudioOutput` | 真实的 Sink 加假传输 | 环形缓冲和 URB 都有数据时 seek、重建：新世代获准写入前，旧世代已停止提交并完成回收，旧数据不混入新世代；`release()` 幂等，`onReleased()` 恰好一次 |
-| `UsbOutputCoordinator` | JVM 单元测试（Robolectric）。现有状态机已有 `UsbOutputCoordinatorTest`，M7-4 起增加假会话 | 路径选择、generation、`reconcile()` 的全部入口、失去焦点后路由重新出现不被抢回、失败路径不出现错误的 `ACTIVE` |
+| `UsbOutputCoordinator` | JVM 单元测试（Robolectric）。现有状态机已有 `UsbOutputCoordinatorTest`，M7-4 起增加假会话 | 路径选择、generation、模式、设备、焦点、曲目和超时入口、失去焦点后路由重新出现不被抢回、失败路径不出现错误的 `ACTIVE` |
 | native core | 主机上的 C++ 单元测试，使用假传输 | **各种反馈序列下，所有媒体包的载荷按顺序拼接后与输入逐字节一致**；媒体时钟（先传 5 秒静音、暂停 10 秒、欠载、流结束、seek 时 URB 在途、同格式复用、不同格式重建）；取消和回收的故障注入；`destroy()` 与 `write()`、`readStats()` 竞争；末包失败、混合成功和失败的 URB、短包；反馈中断 |
 | 真机 | [M7 设备验收](M7_DEVICE_ACCEPTANCE.md) | 见下一节；只有外部逐样本比对才能得到 `VERIFIED` |
 

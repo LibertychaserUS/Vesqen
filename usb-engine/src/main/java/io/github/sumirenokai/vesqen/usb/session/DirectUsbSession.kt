@@ -98,6 +98,9 @@ class DirectUsbSession(
     interface Listener {
         fun onFailed(failure: DirectUsbFailure) = Unit
 
+        /** The previous format no longer describes a confirmed stream. */
+        fun onReconfiguring() = Unit
+
         fun onReconfigured(plan: StreamingPlan) = Unit
 
         /** Every interface is back, or the record says which step failed. [failure] is null after a plain release. */
@@ -239,6 +242,7 @@ class DirectUsbSession(
                     } else {
                         pendingOutput = request
                         synchronized(epochLock) { state = State.Reconfiguring }
+                        listener.onReconfiguring()
                         reconfigure()
                     }
                 }

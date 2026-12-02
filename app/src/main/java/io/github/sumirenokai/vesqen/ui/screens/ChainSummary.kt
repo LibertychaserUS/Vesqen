@@ -354,7 +354,7 @@ internal fun ChainDeclarationCard(playback: PlaybackSnapshot, onUseSystemOutput:
         border = BorderStroke(1.dp, LocalVesqenColors.current.hairline),
     ) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutputStatusChip(declaration = playback.declaration)
+            playback.declaration?.let { OutputStatusChip(declaration = it) }
             Text(text = outputClaimTitle(playback), style = MaterialTheme.typography.headlineMedium)
             Text(
                 text = outputClaimBody(playback),
@@ -368,7 +368,7 @@ internal fun ChainDeclarationCard(playback: PlaybackSnapshot, onUseSystemOutput:
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("vesqen.chain.use-system"),
-                ) { Text(stringResource(R.string.player_use_system_output)) }
+                ) { Text(stringResource(if (playback.usbOutputStatus.systemOutputBlocked) R.string.retry else R.string.player_use_system_output)) }
             }
         }
     }

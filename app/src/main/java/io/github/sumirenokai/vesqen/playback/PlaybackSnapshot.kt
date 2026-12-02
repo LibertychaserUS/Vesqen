@@ -159,7 +159,7 @@ data class PlaybackSnapshot(
     val hasActiveTrack: Boolean
         get() = trackId != null
 
-    val declaration: OutputDeclaration
+    val declaration: OutputDeclaration?
         get() = resolveOutputDeclaration(usbOutputStatus, outputVerification)
 
     val progressFraction: Float
