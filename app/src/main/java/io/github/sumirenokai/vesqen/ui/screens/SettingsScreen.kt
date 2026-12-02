@@ -278,7 +278,15 @@ private fun verificationFailureLabel(failure: OutputVerificationImportFailure): 
 
 
 @Composable
+internal fun UsbOutputStatus.systemOutputHoldMessage(): String {
+    if (phase == UsbOutputPhase.FAILED) return strictUsbFailureReason(this)
+    return directUsbStateSpec(this)?.let { stringResource(it.id, *it.args.toTypedArray()) }
+        ?: stringResource(R.string.usb_output_returning)
+}
+
+@Composable
 internal fun strictUsbOutputBody(status: UsbOutputStatus): String {
+    if (status.systemOutputBlocked) return status.systemOutputHoldMessage()
     directUsbStateSpec(status)?.let { return stringResource(it.id, *it.args.toTypedArray()) }
     if (status.decisionCode == "direct_usb.interrupted") return stringResource(R.string.usb_output_interrupted)
     if (status.decisionCode == "direct_usb.recovering") return stringResource(R.string.usb_recovery_in_progress)
@@ -355,11 +363,12 @@ internal fun strictUsbFailureLabel(failure: UsbOutputFailure, decisionCode: Stri
 @Composable
 private fun SettingsAudioOutputRow(outputStatus: UsbOutputStatus, controlsReady: Boolean, onOpen: () -> Unit) {
     val strict = outputStatus.mode == UsbOutputMode.STRICT_BIT_PERFECT
-    val stopped = strict && outputStatus.phase == UsbOutputPhase.FAILED
+    val stopped = outputStatus.phase == UsbOutputPhase.FAILED
     SettingsRow(
         title = stringResource(R.string.settings_audio_output),
         description = when {
             !controlsReady -> stringResource(R.string.playback_controls_connecting)
+            outputStatus.systemOutputBlocked -> outputStatus.systemOutputHoldMessage()
             stopped -> stringResource(R.string.chain_strict_failed_title)
             else -> null
         },

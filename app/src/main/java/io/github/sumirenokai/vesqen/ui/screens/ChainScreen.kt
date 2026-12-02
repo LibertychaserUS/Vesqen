@@ -485,6 +485,7 @@ private fun ChainEmptyScreen(
 @Composable
 internal fun outputClaimTitle(playback: PlaybackSnapshot): String {
     val status = playback.usbOutputStatus
+    if (status.systemOutputBlocked) return stringResource(R.string.settings_system_output)
     val verification = playback.outputVerification
     if (status.decisionCode == "direct_usb.configured_not_playing") return stringResource(R.string.usb_output_waiting_title)
     if (status.decisionCode == "direct_usb.interrupted") return stringResource(R.string.usb_output_interrupted)
@@ -509,6 +510,7 @@ internal fun outputClaimTitle(playback: PlaybackSnapshot): String {
 @Composable
 internal fun outputClaimBody(playback: PlaybackSnapshot): String {
     val status = playback.usbOutputStatus
+    if (status.systemOutputBlocked) return status.systemOutputHoldMessage()
     directUsbStateSpec(status)?.let { return stringResource(it.id, *it.args.toTypedArray()) }
     val verification = playback.outputVerification
     if (status.decisionCode == "direct_usb.recovering") return stringResource(R.string.usb_recovery_in_progress)

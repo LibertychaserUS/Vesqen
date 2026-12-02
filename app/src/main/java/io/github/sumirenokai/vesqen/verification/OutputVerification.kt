@@ -143,7 +143,7 @@ object OutputVerificationMatcher {
 fun resolveOutputDeclaration(
     status: UsbOutputStatus,
     verification: OutputVerificationMatch?,
-): OutputDeclaration = if (status.isOfficialMixerActive && verification != null) {
+): OutputDeclaration? = if (status.isOfficialMixerActive && verification != null) {
     OutputDeclaration.BIT_PERFECT_VERIFIED
 } else {
     status.declaration

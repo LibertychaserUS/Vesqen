@@ -194,6 +194,29 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `Play during startup recovery allows its outstanding permission request`() {
+        direct.recoveryPending = true
+        direct.deferRecovery = true
+        start(direct = direct)
+        loadTrack()
+        player.play()
+        idle()
+        val startup = checkNotNull(direct.pendingRecovery)
+        direct.deferPermission = true
+        startup(DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.permission_required"))
+
+        assertEquals(listOf("requestPermission"), direct.calls.filter { it == "requestPermission" })
+        assertTrue(status().systemOutputBlocked)
+        assertFalse(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
+        checkNotNull(direct.pendingPermission)(true)
+        direct.recoveryPending = false
+        checkNotNull(direct.pendingRecovery)(DirectUsbRecoveryResult())
+        idle()
+        assertStatus(UsbOutputPhase.SYSTEM, "system_audio_route")
+        assertTrue(player.playWhenReady)
+    }
+
+    @Test
     fun `startup recovery reports missing permission without opening a dialog`() {
         direct.recoveryPending = true
         direct.recoveryResult = DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.permission_required")
@@ -1456,7 +1479,7 @@ class UsbOutputCoordinatorTest {
         idle()
 
         assertStatus(UsbOutputPhase.FAILED, "direct_usb.usb_transfer_failed")
-        assertEquals(UsbOutputMode.STRICT_BIT_PERFECT, status().mode)
+        assertEquals(UsbOutputMode.SYSTEM, status().mode)
         assertFalse("prepare" in playerCalls || "play" in playerCalls)
         assertTrue(direct.recoveryPending)
     }
@@ -1475,7 +1498,7 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
-    fun `a mixer that cannot be cleared keeps strict mode and fails closed`() {
+    fun `a mixer that cannot be cleared keeps system selected and fails closed`() {
         reachActive()
         mixer.clearResult = Result.success(false)
 
@@ -1487,9 +1510,9 @@ class UsbOutputCoordinatorTest {
             "strict_usb.mixer_clear_failed",
             UsbOutputFailureOrigin.USER_MODE_CHANGE,
         )
-        assertEquals(UsbOutputMode.STRICT_BIT_PERFECT, status().mode)
+        assertEquals(UsbOutputMode.SYSTEM, status().mode)
         assertEquals(1, status().mixerCleanup.pendingCount)
-        assertEquals(UsbOutputMode.STRICT_BIT_PERFECT.name, preferences.getString(MODE_KEY, null))
+        assertEquals(UsbOutputMode.SYSTEM.name, preferences.getString(MODE_KEY, null))
         assertFalse(realPlayer.playWhenReady)
 
         mixer.clearResult = Result.success(true)
@@ -1724,6 +1747,10 @@ class UsbOutputCoordinatorTest {
         coordinator.requestMode(UsbOutputMode.SYSTEM)
         idle()
         assertEquals(UsbOutputPhase.APPLYING, status().phase)
+        assertEquals(UsbOutputMode.SYSTEM, status().mode)
+        assertEquals(UsbOutputMode.SYSTEM.name, preferences.getString(MODE_KEY, null))
+        assertFalse(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
+        assertNull(status().declaration)
         assertFalse(playerCalls.contains("prepare"))
         coordinator.requestMode(UsbOutputMode.SYSTEM) // repeated selection must keep waiting
         player.play()
@@ -1844,7 +1871,10 @@ class UsbOutputCoordinatorTest {
         direct.deferTakeover = true
         direct.recoveryPending = true
         coordinator.requestMode(UsbOutputMode.SYSTEM)
+        assertFalse(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
         coordinator.requestMode(UsbOutputMode.STRICT_BIT_PERFECT)
+        assertEquals(UsbOutputMode.STRICT_BIT_PERFECT.name, preferences.getString(MODE_KEY, null))
+        assertFalse(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
         checkNotNull(direct.pendingRelease)(VOLUME_RESTORE_FAILED)
         idle()
 
@@ -1870,9 +1900,42 @@ class UsbOutputCoordinatorTest {
         checkNotNull(direct.pendingRelease)(CLEANUP_FAILED)
         idle()
         assertFailedAfterActive(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.volume_control_failed", UsbOutputFailureOrigin.USER_MODE_CHANGE)
-        assertEquals(UsbOutputMode.STRICT_BIT_PERFECT, status().mode)
+        assertEquals(UsbOutputMode.SYSTEM, status().mode)
         assertFalse(player.playWhenReady)
         assertFalse(playerCalls.contains("prepare"))
+    }
+
+    @Test
+    fun `system playback remains gated after failed release and retries on Play`() {
+        reachDirectActive()
+        direct.deferTakeover = true
+        direct.recoveryPending = true
+        coordinator.requestMode(UsbOutputMode.SYSTEM)
+        checkNotNull(direct.pendingRelease)(CLEANUP_FAILED)
+        idle()
+        assertTrue(status().systemOutputBlocked)
+        assertFalse(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
+
+        direct.deferRecovery = true
+        player.play()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "direct_usb.recovering")
+        assertTrue(status().systemOutputBlocked)
+        val firstRetry = checkNotNull(direct.pendingRecovery)
+        firstRetry(DirectUsbRecoveryResult(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.usb_transfer_failed"))
+        assertTrue(status().systemOutputBlocked)
+        assertFalse(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
+        player.play()
+        idle()
+        firstRetry(DirectUsbRecoveryResult()) // A stale completion must not open the newer operation's gate.
+        assertTrue(status().systemOutputBlocked)
+        assertFalse(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
+        direct.recoveryPending = false
+        checkNotNull(direct.pendingRecovery)(DirectUsbRecoveryResult())
+        idle()
+        assertStatus(UsbOutputPhase.SYSTEM, "system_audio_route")
+        assertTrue(player.playWhenReady)
+        assertTrue(coordinator.getAudioOutput(outputConfig()).write(pcm(), 1, 0))
     }
 
     @Test
@@ -2019,18 +2082,17 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
-    fun `a failed return keeps the USB entry aligned with the saved strict mode`() {
+    fun `a failed return keeps the USB entry disabled for the saved system mode`() {
         reachDirectActive()
         direct.recoveryPending = true
         coordinator.requestMode(UsbOutputMode.SYSTEM)
         idle()
         assertStatus(UsbOutputPhase.FAILED, "direct_usb.usb_transfer_failed")
         val preferences = context.getSharedPreferences(UsbOutputCoordinator.PREFERENCES_NAME, Context.MODE_PRIVATE)
-        assertEquals(UsbOutputMode.STRICT_BIT_PERFECT.name, preferences.getString(UsbOutputCoordinator.MODE_KEY, null))
+        assertEquals(UsbOutputMode.SYSTEM.name, preferences.getString(UsbOutputCoordinator.MODE_KEY, null))
         val component = android.content.ComponentName(context, UsbAttachActivity::class.java)
         assertEquals(
-            if (io.github.sumirenokai.vesqen.BuildConfig.DIRECT_USB_ENABLED) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
             context.packageManager.getComponentEnabledSetting(component),
         )
     }
@@ -2064,7 +2126,7 @@ class UsbOutputCoordinatorTest {
         context.sendBroadcast(Intent(UsbAttachActivity.ACTION_RECHECK).setPackage(context.packageName))
         idle()
         assertStatus(UsbOutputPhase.APPLYING, "direct_usb.permission_requested")
-        direct.inspection = DirectUsbInspection.Ready("DAC", PLAN_48K_24)
+        direct.inspection = DirectUsbInspection.Ready("DAC")
         result(true)
         idle()
         assertStatus(UsbOutputPhase.AVAILABLE, "direct_usb.available")
@@ -2372,7 +2434,7 @@ class UsbOutputCoordinatorTest {
     @Test
     fun `fixed volume confirmation preserves the countdown across the waiting period`() {
         val device = UsbDeviceIdentity(1, 2, 3)
-        assertCountdownSurvivesConsent(DirectUsbInspection.Ready("Test DAC", PLAN_48K_24, device), FIXED_VOLUME_CONFIRMATION)
+        assertCountdownSurvivesConsent(DirectUsbInspection.Ready("Test DAC", device), FIXED_VOLUME_CONFIRMATION)
     }
 
     private fun assertCountdownSurvivesConsent(inspection: DirectUsbInspection, code: String) {
@@ -2578,7 +2640,7 @@ class UsbOutputCoordinatorTest {
     }
 
     private fun requestFixedVolume(): UsbOutputStatus {
-        direct.inspection = DirectUsbInspection.Ready("Fixed DAC", PLAN_48K_24, UsbDeviceIdentity(1, 2, 3))
+        direct.inspection = DirectUsbInspection.Ready("Fixed DAC", UsbDeviceIdentity(1, 2, 3))
         connect(dac)
         start(direct = direct)
         loadTrack()
@@ -2619,7 +2681,7 @@ class UsbOutputCoordinatorTest {
     @Test
     fun `change of attached device invalidates a visible confirmation even for the same model`() {
         val first = requestFixedVolume()
-        direct.inspection = DirectUsbInspection.Ready("Fixed DAC", PLAN_48K_24, UsbDeviceIdentity(9, 2, 3))
+        direct.inspection = DirectUsbInspection.Ready("Fixed DAC", UsbDeviceIdentity(9, 2, 3))
         assertFalse(answer(first, true))
         idle()
         assertFailed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.fixed_volume_confirmation_failed")
@@ -2800,6 +2862,32 @@ class UsbOutputCoordinatorTest {
 
         assertFailedAfterActive(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, "direct_usb.no_matching_direct_format", null)
         assertEquals(details, status().directDetails)
+    }
+
+    @Test
+    fun `wire details follow the session through reconfiguration without switching the selected sink`() {
+        reachDirectActive()
+        direct.confirmedPlan = null
+        checkNotNull(direct.listener).onWirePlanChanged()
+        assertTrue(direct.streaming)
+        assertNull(status().directDetails?.wireSampleRateHz)
+        assertEquals(UsbOutputPhase.APPLYING, status().phase)
+
+        direct.confirmedPlan = PLAN_48K_24.copy(sampleRateHz = 44_100)
+        checkNotNull(direct.listener).onWirePlanChanged()
+        assertEquals(44_100, status().directDetails?.wireSampleRateHz)
+        assertEquals(UsbOutputPhase.ACTIVE, status().phase)
+    }
+
+    @Test
+    fun `active evidence uses the same wire snapshot as the format it publishes`() {
+        reachDirectActive()
+        direct.afterReadingPlan = { direct.confirmedPlan = null }
+        checkNotNull(direct.listener).onWirePlanChanged()
+        assertStatus(UsbOutputPhase.ACTIVE, "direct_usb.active")
+        assertEquals(48_000, status().directDetails?.wireSampleRateHz)
+        checkNotNull(direct.listener).onWirePlanChanged()
+        assertStatus(UsbOutputPhase.APPLYING, "direct_usb.configured_not_playing")
     }
 
     @Test
@@ -3422,12 +3510,12 @@ class UsbOutputCoordinatorTest {
 
     private class FakeDirectRoute : DirectUsbRoute {
         val calls = mutableListOf<String>()
-        var inspection: DirectUsbInspection = DirectUsbInspection.Ready("JBL Flip 7", PLAN_48K_24)
+        var inspection: DirectUsbInspection = DirectUsbInspection.Ready("JBL Flip 7")
         override fun confirmIntroduction(expected: UsbDeviceIdentity): Boolean {
             val current = inspection as? DirectUsbInspection.IntroductionNeeded ?: return false
             if (current.device != expected) return false
             calls += "introduced"
-            inspection = DirectUsbInspection.Ready(current.deviceName, PLAN_48K_24)
+            inspection = DirectUsbInspection.Ready(current.deviceName)
             return true
         }
         override fun confirmFixedVolume(expected: UsbDeviceIdentity): Boolean {
@@ -3470,6 +3558,11 @@ class UsbOutputCoordinatorTest {
             override fun release() = Unit
         }
 
+        private var prepared: DirectUsbInspection.Ready? = null
+        override val hasSelectedDevice: Boolean get() = prepared != null || streaming
+        var confirmedPlan: StreamingPlan? = PLAN_48K_24
+        var afterReadingPlan: (() -> Unit)? = null
+        override val currentWirePlan: StreamingPlan? get() = confirmedPlan.takeIf { streaming }.also { afterReadingPlan?.invoke() }
         override var streaming = false
         override var recoveryPending = false
         override var lastCleanup: CleanupRecord? = null
@@ -3481,6 +3574,7 @@ class UsbOutputCoordinatorTest {
 
         override fun inspect(source: SourcePcmFormat, isCurrent: () -> Boolean, onDone: (Result<DirectUsbInspection>) -> Unit) {
             calls += "inspect"
+            prepared = inspection as? DirectUsbInspection.Ready
             onDone(Result.success(inspection))
         }
 
@@ -3494,7 +3588,7 @@ class UsbOutputCoordinatorTest {
                 pendingPermission = onResult
                 return
             }
-            if (permissionGranted) inspection = DirectUsbInspection.Ready("JBL Flip 7", PLAN_48K_24)
+            if (permissionGranted) inspection = DirectUsbInspection.Ready("JBL Flip 7")
             beforePermissionResult?.invoke()
             onResult(permissionGranted)
         }
@@ -3516,6 +3610,7 @@ class UsbOutputCoordinatorTest {
 
         override fun release(onReleased: ((DirectUsbReleaseResult) -> Unit)?) {
             calls += "release"
+            prepared = null
             streaming = false
             if (deferTakeover) pendingRelease = onReleased else onReleased?.invoke(RELEASED)
         }

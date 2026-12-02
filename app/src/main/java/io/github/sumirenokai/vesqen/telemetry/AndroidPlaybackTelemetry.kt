@@ -1086,11 +1086,12 @@ class AndroidPlaybackTelemetry internal constructor(
         }
         val outputVerification = outputVerificationLookup(usbOutputStatus)
         val outputDeclaration = resolveOutputDeclaration(usbOutputStatus, outputVerification)
-        metrics.measuredText(
+        metrics.measuredTextOrUnavailable(
             TelemetryMetricCatalog.ROUTE_OUTPUT_DECLARATION,
-            outputDeclaration.telemetryLabel,
+            outputDeclaration?.telemetryLabel,
             if (outputVerification == null) usbOutputSource else EXTERNAL_OUTPUT_VERIFICATION,
             usbOutputInstant,
+            TelemetryUnavailableReason.TEMPORARILY_UNAVAILABLE,
         )
         metrics.measuredTextOrUnavailable(
             TelemetryMetricCatalog.ROUTE_EXTERNAL_VERIFICATION_RECORD,

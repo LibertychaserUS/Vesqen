@@ -1153,7 +1153,8 @@ private fun NowLinerNotesHeader(
     onToggle: () -> Unit,
 ) {
     val hairline = LocalVesqenColors.current.hairline
-    val summary = listOfNotNull(nowFormatSummary(currentTrack), outputDeclarationLabel(snapshot.declaration))
+    val outputLabel = snapshot.declaration?.let { outputDeclarationLabel(it) } ?: stringResource(R.string.settings_system_output)
+    val summary = listOfNotNull(nowFormatSummary(currentTrack), outputLabel)
         .joinToString(" · ")
     val state = stringResource(if (open) R.string.now_notes_expanded else R.string.now_notes_collapsed)
     val chevron by animateFloatAsState(
@@ -1310,11 +1311,14 @@ private fun NowLinerNotesBody(
         modifier = Modifier.padding(vertical = VesqenSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(VesqenSpacing.xs),
     ) {
-        OutputStatusChip(
-            declaration = snapshot.declaration,
-            onClick = actions.onOpenChain,
-            modifier = Modifier.testTag("vesqen.now.open-chain"),
-        )
+        val declaration = snapshot.declaration
+        if (declaration != null) {
+            OutputStatusChip(declaration, onClick = actions.onOpenChain, modifier = Modifier.testTag("vesqen.now.open-chain"))
+        } else {
+            TextButton(onClick = actions.onOpenChain, modifier = Modifier.testTag("vesqen.now.open-chain")) {
+                Text(stringResource(R.string.destination_chain))
+            }
+        }
         Text(
             text = outputClaimBody(snapshot),
             style = MaterialTheme.typography.bodySmall,
@@ -1665,6 +1669,12 @@ private fun OutputModeDialog(
                 }
                 Text(stringResource(R.string.player_output_mode_body))
                 Text(strictUsbOutputBody(snapshot.usbOutputStatus))
+                if (snapshot.usbOutputStatus.systemOutputBlocked && snapshot.usbOutputStatus.phase == UsbOutputPhase.FAILED) {
+                    TextButton(
+                        onClick = { onSetUsbOutputMode(UsbOutputMode.SYSTEM) },
+                        enabled = snapshot.canSetUsbOutputMode,
+                    ) { Text(stringResource(R.string.retry)) }
+                }
             }
         },
         confirmButton = {

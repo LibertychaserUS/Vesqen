@@ -8,6 +8,8 @@ Choose Strict USB output in Settings → Audio output. On a phone without Androi
 
 While Vesqen holds the DAC, other apps and notification sounds may be inaudible. Where ringtones and alarms play depends on the phone. Pausing eventually releases the DAC according to the pause policy; choosing System output requests its release immediately. A failed release keeps playback stopped and requires recovery before another takeover.
 
+When you select System output, Vesqen saves and displays that choice immediately. Playback waits for the DAC to be released. If release fails, the output screen shows the reason and lets you retry. Check the DAC’s volume before resuming if Vesqen reports that it could not restore it.
+
 Android asks for access to the connected USB device. A DAC with microphone input may require permission after every replug. Disabling microphone access in Android can prevent USB permission. Vesqen does not request microphone permission. Android's default-application choice, when available, can also open Vesqen when a DAC is connected while Strict USB output is selected.
 
 ## Volume

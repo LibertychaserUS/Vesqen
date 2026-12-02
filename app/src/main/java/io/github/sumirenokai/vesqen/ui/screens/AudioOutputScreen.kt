@@ -69,6 +69,7 @@ import io.github.sumirenokai.vesqen.playback.DsdConversionSettings
 import io.github.sumirenokai.vesqen.playback.DsdOutputRateMode
 import io.github.sumirenokai.vesqen.playback.UsbOutputFailure
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
+import io.github.sumirenokai.vesqen.playback.UsbOutputPhase
 import io.github.sumirenokai.vesqen.playback.UsbOutputStatus
 import io.github.sumirenokai.vesqen.playback.dsdGainStep
 import io.github.sumirenokai.vesqen.ui.LocalScreenOffKeepAlive
@@ -123,10 +124,14 @@ fun AudioOutputScreen(
                     footer = {
                         if (!outputModeSelectionEnabled) SettingsNote(stringResource(R.string.playback_controls_connecting))
                         AnimatedVisibility(
-                            visible = strictSelected,
+                            visible = strictSelected || outputStatus.systemOutputBlocked,
                             enter = fadeIn(tween(motionMillis)) + expandVertically(tween(motionMillis)),
                             exit = fadeOut(tween(motionMillis)) + shrinkVertically(tween(motionMillis)),
-                        ) { StrictOutputStatusBox(outputStatus, onOpenPremium) }
+                        ) {
+                            OutputModeStatusBox(outputStatus, onOpenPremium, outputModeSelectionEnabled) {
+                                onSetUsbOutputMode(UsbOutputMode.SYSTEM)
+                            }
+                        }
                     },
                 ) {
                     Column(Modifier.selectableGroup().testTag("vesqen.settings.output-modes")) {
@@ -398,7 +403,12 @@ private fun SettingsNote(text: String) {
  * Pro features, which open above this page so Back returns here.
  */
 @Composable
-private fun StrictOutputStatusBox(status: UsbOutputStatus, onOpenPremium: (() -> Unit)?) {
+private fun OutputModeStatusBox(
+    status: UsbOutputStatus,
+    onOpenPremium: (() -> Unit)?,
+    canChangeMode: Boolean,
+    onRetrySystem: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .padding(top = 10.dp)
@@ -408,8 +418,11 @@ private fun StrictOutputStatusBox(status: UsbOutputStatus, onOpenPremium: (() ->
             .testTag("vesqen.settings.output.strict-status"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        OutputStatusChip(declaration = status.declaration)
+        status.declaration?.let { OutputStatusChip(declaration = it) }
         Text(text = strictUsbOutputBody(status), style = MaterialTheme.typography.bodySmall)
+        if (status.systemOutputBlocked && status.phase == UsbOutputPhase.FAILED) {
+            TextButton(onClick = onRetrySystem, enabled = canChangeMode) { Text(stringResource(R.string.retry)) }
+        }
         if (onOpenPremium != null && status.failure == UsbOutputFailure.TRIAL_ENDED) {
             TextButton(
                 onClick = onOpenPremium,

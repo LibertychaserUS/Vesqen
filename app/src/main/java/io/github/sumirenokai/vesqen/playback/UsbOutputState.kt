@@ -224,8 +224,8 @@ data class UsbOutputStatus(
         require((phase == UsbOutputPhase.FAILED) == (failure != null)) {
             "Only failed output states may retain a failure reason"
         }
-        require(mode != UsbOutputMode.SYSTEM || phase == UsbOutputPhase.SYSTEM) {
-            "System mode cannot retain a strict USB phase"
+        require(mode != UsbOutputMode.SYSTEM || phase == UsbOutputPhase.SYSTEM || systemOutputBlocked) {
+            "System mode cannot claim an available or active strict output"
         }
     }
 
@@ -236,8 +236,12 @@ data class UsbOutputStatus(
     internal val isOfficialMixerActive: Boolean
         get() = phase == UsbOutputPhase.ACTIVE && decisionCode == OFFICIAL_USB_ACTIVE
 
-    val declaration: OutputDeclaration
-        get() = when (phase) {
+    /** The selected system route must wait for an earlier output to be returned safely. */
+    val systemOutputBlocked: Boolean
+        get() = mode == UsbOutputMode.SYSTEM && (phase == UsbOutputPhase.APPLYING || phase == UsbOutputPhase.FAILED)
+
+    val declaration: OutputDeclaration?
+        get() = if (systemOutputBlocked) null else when (phase) {
             UsbOutputPhase.SYSTEM -> OutputDeclaration.SYSTEM_MIXED
             UsbOutputPhase.AVAILABLE -> OutputDeclaration.BIT_PERFECT_AVAILABLE
             UsbOutputPhase.APPLYING -> OutputDeclaration.BIT_PERFECT_REQUESTED

@@ -83,7 +83,7 @@ internal fun UsbOutputFailure.dialogAddsGenericAdvice(): Boolean = this != UsbOu
 
 /** These reasons already explain the action that allows playback to resume. */
 internal fun UsbOutputStatus.dialogAddsGenericAdvice(): Boolean =
-    failure?.dialogAddsGenericAdvice() == true && decisionCode !in FAILURES_WITH_RECOVERY_INSTRUCTIONS
+    !systemOutputBlocked && failure?.dialogAddsGenericAdvice() == true && decisionCode !in FAILURES_WITH_RECOVERY_INSTRUCTIONS
 
 /**
  * #249: a DSD file stops either strict path whatever DAC is connected, until DoP exists, so its advice
@@ -166,7 +166,7 @@ internal fun StrictUsbFailureDialog(
     AlertDialog(
         modifier = Modifier.testTag("vesqen.output.failure-dialog"),
         onDismissRequest = { dismissedFailure = failureKey },
-        title = { Text(stringResource(R.string.chain_strict_failed_title)) },
+        title = { Text(stringResource(if (status.systemOutputBlocked) R.string.settings_system_output else R.string.chain_strict_failed_title)) },
         text = {
             val reason = strictUsbFailureReason(status)
             ScrollableDialogBody {
@@ -187,7 +187,7 @@ internal fun StrictUsbFailureDialog(
                 },
                 enabled = canChangeOutputMode,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.output.use-system"),
-            ) { Text(stringResource(R.string.player_use_system_output)) }
+            ) { Text(stringResource(if (status.systemOutputBlocked) R.string.retry else R.string.player_use_system_output)) }
         },
         dismissButton = {
             if (openPremium != null) {
@@ -202,7 +202,7 @@ internal fun StrictUsbFailureDialog(
                 TextButton(
                     onClick = { dismissedFailure = failureKey },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.output.keep-strict"),
-                ) { Text(stringResource(R.string.player_keep_strict_output)) }
+                ) { Text(stringResource(if (status.systemOutputBlocked) R.string.close else R.string.player_keep_strict_output)) }
             }
         },
     )

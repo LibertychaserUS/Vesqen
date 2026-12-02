@@ -45,7 +45,7 @@ class DirectUsbAudioOutput(
     private val configuredSourceBits: () -> Int = { sourceBits },
     /** Called for each source this output plays, with the source a reused output continues from. */
     private val listenerFactory: ((continuing: PlaybackListener?) -> PlaybackListener)? = null,
-    private val configuredWirePlan: () -> StreamingPlan = { plan },
+    private val configuredWirePlan: () -> StreamingPlan? = { plan },
 ) : AudioOutput {
     interface PlaybackListener {
         fun onActiveChanged(active: Boolean)
@@ -298,12 +298,9 @@ internal class DirectUsbAudioOutputProvider(
     private val planForSource: ((SourcePcmFormat) -> StreamingPlan?)? = null,
     private val openPlannedOutput: ((StreamingPlan) -> UsbOutputHandle?)? = null,
 ) : AudioOutputProvider {
-    /**
-     * Set by [getOutputConfig] for the format being configured, and 0 while that format is refused.
-     * A new output starts with it, and an output the sink keeps for that format switches to it.
-     */
-    private var acceptedSourceBits = 0
-    private var configuredPlan = plan
+    /** The renderer's next accepted format; the session confirms the hardware format separately. */
+    private data class AcceptedFormat(val plan: StreamingPlan, val sourceBits: Int)
+    private var acceptedFormat: AcceptedFormat? = null
 
     private fun selectPlan(format: androidx.media3.common.Format): StreamingPlan {
         val bits = source()?.bitDepth ?: return plan
@@ -341,16 +338,15 @@ internal class DirectUsbAudioOutputProvider(
 
     override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig): AudioOutputProvider.OutputConfig {
         val format = formatConfig.format
-        acceptedSourceBits = 0
+        acceptedFormat = null
         val wire = selectPlan(format)
         when (val decision = decide(formatConfig, wire)) {
             is DirectUsbFormatGate.Decision.Rejected -> {
                 onFailure(decision.failure)
                 throw AudioOutputProvider.ConfigurationException("${decision.failure.reason}: ${decision.failure.detail}")
             }
-            is DirectUsbFormatGate.Decision.Accepted -> acceptedSourceBits = decision.sourceBits
+            is DirectUsbFormatGate.Decision.Accepted -> acceptedFormat = AcceptedFormat(wire, decision.sourceBits)
         }
-        configuredPlan = wire
         return AudioOutputProvider.OutputConfig.Builder()
             .setEncoding(format.pcmEncoding)
             .setSampleRate(format.sampleRate)
@@ -361,18 +357,18 @@ internal class DirectUsbAudioOutputProvider(
     }
 
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
-        check(acceptedSourceBits > 0) { "No format was accepted before the output" }
-        val wire = configuredPlan
+        val accepted = checkNotNull(acceptedFormat) { "No format was accepted before the output" }
+        val wire = accepted.plan
         return DirectUsbAudioOutput(
             wire,
             checkNotNull(encodingOf(config.encoding)),
-            acceptedSourceBits,
+            accepted.sourceBits,
             if (openPlannedOutput == null) openOutput() else openPlannedOutput.invoke(wire),
             onFailure,
             onVolumeIgnored,
-            configuredSourceBits = { acceptedSourceBits },
+            configuredSourceBits = { acceptedFormat?.sourceBits ?: 0 },
             listenerFactory = listenerFactory,
-            configuredWirePlan = { configuredPlan },
+            configuredWirePlan = { acceptedFormat?.plan },
         )
     }
 

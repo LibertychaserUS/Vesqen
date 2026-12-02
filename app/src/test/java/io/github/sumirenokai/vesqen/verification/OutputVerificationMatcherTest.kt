@@ -3,6 +3,7 @@ package io.github.sumirenokai.vesqen.verification
 import io.github.sumirenokai.vesqen.playback.AudioFormatSummary
 import io.github.sumirenokai.vesqen.playback.OutputDeclaration
 import io.github.sumirenokai.vesqen.playback.UsbHardwareIdentity
+import io.github.sumirenokai.vesqen.playback.UsbOutputFailure
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
 import io.github.sumirenokai.vesqen.playback.UsbOutputPhase
 import io.github.sumirenokai.vesqen.playback.UsbOutputStatus
@@ -107,6 +108,27 @@ class OutputVerificationMatcherTest {
     @Test(expected = IllegalArgumentException::class)
     fun `verified record cannot target Android below API 34`() {
         record.copy(androidApiLevel = 33)
+    }
+
+    @Test
+    fun `returning a DAC makes no audio proof claim until system output is available`() {
+        val context = requireNotNull(OutputVerificationContext(runtime, status))
+        val previousMatch = requireNotNull(OutputVerificationMatcher.match(context, listOf(record)))
+        val returning = UsbOutputStatus(
+            mode = UsbOutputMode.SYSTEM,
+            phase = UsbOutputPhase.APPLYING,
+            decisionCode = "direct_usb.returning_to_system",
+        )
+        val failed = returning.copy(
+            phase = UsbOutputPhase.FAILED,
+            failure = UsbOutputFailure.PLATFORM_ERROR,
+            decisionCode = "direct_usb.usb_transfer_failed",
+        )
+        for (blocked in listOf(returning, failed)) {
+            assertNull(OutputVerificationContext(runtime, blocked))
+            assertNull(resolveOutputDeclaration(blocked, previousMatch))
+        }
+        assertEquals(OutputDeclaration.SYSTEM_MIXED, resolveOutputDeclaration(UsbOutputStatus(), null))
     }
 
     private companion object {

@@ -12,6 +12,32 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SleepTimerSessionContractTest {
+    @Test fun blockedSystemOutputRoundTripsWithoutAnOutputDeclaration() {
+        for (phase in listOf(UsbOutputPhase.APPLYING, UsbOutputPhase.FAILED)) {
+            val failed = phase == UsbOutputPhase.FAILED
+            val status = UsbOutputStatus(
+                mode = UsbOutputMode.SYSTEM,
+                phase = phase,
+                failure = UsbOutputFailure.PLATFORM_ERROR.takeIf { failed },
+                decisionCode = if (failed) "direct_usb.usb_transfer_failed" else "direct_usb.returning_to_system",
+            )
+            assertEquals(status, UsbOutputSessionContract.fromBundle(UsbOutputSessionContract.toBundle(status)))
+            assertEquals(true, status.systemOutputBlocked)
+            assertNull(status.declaration)
+        }
+        val legacy = Bundle().apply {
+            putString("usb_output_mode", "SYSTEM")
+            putString("usb_output_phase", "SYSTEM")
+        }
+        val restored = checkNotNull(UsbOutputSessionContract.fromBundle(legacy))
+        assertEquals(false, restored.systemOutputBlocked)
+        assertEquals(OutputDeclaration.SYSTEM_MIXED, restored.declaration)
+        assertNull(restored.failure)
+        for (phase in listOf(UsbOutputPhase.ACTIVE, UsbOutputPhase.AVAILABLE)) {
+            assertThrows(IllegalArgumentException::class.java) { UsbOutputStatus(mode = UsbOutputMode.SYSTEM, phase = phase) }
+        }
+    }
+
     @Test fun validRequestsRoundTrip() {
         val requests = listOf(
             SleepTimerRequest.Cancel,
