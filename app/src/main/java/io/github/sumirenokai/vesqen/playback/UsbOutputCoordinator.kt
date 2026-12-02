@@ -292,7 +292,7 @@ internal class UsbOutputCoordinator(
                         if (output != null && directSources.none { it.token === output }) return@post
                         val (reason, code) = failure.toStrictFailure()
                         val configuredOrigin = synchronized(lock) { configurationOrigin }
-                        val isRuntimeFailure = output != null || (directOutputOpened && player?.playWhenReady == true)
+                        val isRuntimeFailure = output != null || (directOutputOpened && player.playWhenReady)
                         val refusedPeriod = periodUid?.takeIf { output == null && reason == UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED }
                         val origin = when {
                             refusedPeriod != null -> UsbOutputFailureOrigin.TRACK_TRANSITION
@@ -300,10 +300,7 @@ internal class UsbOutputCoordinator(
                                 UsbOutputFailureOrigin.ROUTE_CHANGE
                             else -> configuredOrigin
                         }
-                        if (refusedPeriod != null) {
-                            val activePlayer = player ?: return@post
-                            selectDirectBoundaryItem(activePlayer, refusedPeriod)
-                        }
+                        if (refusedPeriod != null) selectDirectBoundaryItem(player, refusedPeriod)
                         failClosed(reason, code, expectedGeneration = generation, origin = origin,
                             directDetails = details, selectedDirectFailure = true)
                     }
