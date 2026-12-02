@@ -44,9 +44,8 @@ require(debugUpdateEndpoint.matches(Regex("https://[A-Za-z0-9._~:/%-]+/"))) {
     "The Debug update manifest base URL must be HTTPS and end with /"
 }
 
-// #119: whether this build charges for paid features. Off for the betas and 1.x, which stay free and
-// count no trial; it turns on with 2.0, once Vesqen's own USB output works on phones without the
-// official path (owner decision 2026-10-13). `-Pvesqen.premiumEnforced=true` builds a charging debug APK for device tests.
+// #119: whether this build charges for paid features. Off for 1.x and the 2.0 betas.
+// Use `-Pvesqen.premiumEnforced=true` for GitHub builds that test or enable billing.
 val premiumEnforced = providers.gradleProperty("vesqen.premiumEnforced").orElse("false").get()
 require(premiumEnforced == "true" || premiumEnforced == "false") {
     "vesqen.premiumEnforced must be true or false"
@@ -300,6 +299,19 @@ tasks.matching { releasePackagingTask.matches(it.name) }.configureEach {
     dependsOn(checkPrivacyPolicyFinal)
 }
 
+/** Play builds have no way to unlock paid features. */
+abstract class CheckPlayPremiumEnforcementTask : DefaultTask() {
+    @get:Input
+    abstract val premiumEnforced: Property<Boolean>
+
+    @TaskAction
+    fun verifyPremiumEnforcement() {
+        check(!premiumEnforced.get()) {
+            "The Play build cannot enable vesqen.premiumEnforced; only the GitHub build supports paid features."
+        }
+    }
+}
+
 /** Fails a Play Release whose merged manifest requests a permission outside the Play allowlist. */
 abstract class CheckPlayPermissionsTask : DefaultTask() {
     @get:InputFile
@@ -343,6 +355,16 @@ tasks.named("check") { dependsOn(checkThirdPartyLicenses) }
 androidComponents {
     beforeVariants(selector().withBuildType("debug")) {
         it.hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
+    }
+    onVariants(selector().withFlavor("distribution" to "play")) { variant ->
+        val variantName = variant.name.replaceFirstChar(Char::uppercaseChar)
+        val enforcementEnabled = premiumEnforced.toBooleanStrict()
+        val checkPremiumEnforcement = tasks.register<CheckPlayPremiumEnforcementTask>("check${variantName}PremiumEnforcement") {
+            premiumEnforced.set(enforcementEnabled)
+        }
+        tasks.matching { it.name == "pre${variantName}Build" }.configureEach {
+            dependsOn(checkPremiumEnforcement)
+        }
     }
     onVariants(selector().withFlavor("distribution" to "play").withBuildType("release")) { variant ->
         val variantName = variant.name.replaceFirstChar(Char::uppercaseChar)
