@@ -2,6 +2,7 @@ package io.github.sumirenokai.vesqen.library
 
 import android.content.ContentResolver
 import android.content.Context
+import android.os.storage.StorageManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -341,6 +342,7 @@ internal class AndroidLibraryCatalog(
 
         if (!scanPaused) {
             val availableTreeUris = readableTreeUris()
+            val mountedTrees = mountedTreeUris(availableTreeUris)
             store.readSources()
                 .asSequence()
                 .filter { it.kind == LibrarySourceKind.FOLDER }
@@ -349,6 +351,10 @@ internal class AndroidLibraryCatalog(
                     val report = SourceScanReport(source)
                     if (source.treeUri !in availableTreeUris) {
                         sourceResults += report.result(LibrarySourceScanStatus.UNAVAILABLE, LibraryScanFailureReason.PERMISSION_REQUIRED)
+                        return@forEach
+                    }
+                    if (source.treeUri !in mountedTrees) {
+                        sourceResults += report.result(LibrarySourceScanStatus.UNAVAILABLE, LibraryScanFailureReason.SOURCE_CHANGED)
                         return@forEach
                     }
                     if (source.scanState == LibraryScanState.PAUSED) {
@@ -434,7 +440,7 @@ internal class AndroidLibraryCatalog(
     private fun playableSources(includeDeviceLibrary: Boolean): (sourceId: String, contentUri: String) -> Boolean {
         val deviceAvailable = includeDeviceLibrary && mediaStore.hasMusicLibraryPermission()
         val mountedVolumes = if (deviceAvailable) mediaStore.currentVolumeNames() else emptyList()
-        val readableTrees = readableTreeUris()
+        val readableTrees = mountedTreeUris(readableTreeUris())
         val readableFolders = store.readSources()
             .filter { it.kind == LibrarySourceKind.FOLDER && it.treeUri in readableTrees }
             .mapTo(HashSet(), StoredLibrarySource::id)
@@ -692,6 +698,11 @@ internal class AndroidLibraryCatalog(
             }
             store.completeStorageScan(session, storageVolumes.map(StorageVolumeRoot::id), excludedTrackIds)
         } else if (mediaStoreScope == null) {
+            if (source.kind == LibrarySourceKind.FOLDER && source.treeUri !in mountedTreeUris(readableTreeUris())) {
+                store.markSourceInterrupted(source.id)
+                report.failureReason = LibraryScanFailureReason.SOURCE_CHANGED
+                return LibrarySourceScanStatus.UNAVAILABLE
+            }
             store.completeSourceScan(session, generation)
         } else {
             store.completeMediaStoreScan(session, generation, mediaStoreScope.volumeNames)
@@ -719,6 +730,7 @@ internal class AndroidLibraryCatalog(
     private fun snapshotInternal(includeDeviceLibrary: Boolean, includeLibraryDetails: Boolean = true): LibraryCatalogSnapshot {
         val deviceAvailable = includeDeviceLibrary && mediaStore.hasMusicLibraryPermission()
         val readableTreeUris = readableTreeUris()
+        val mountedTrees = mountedTreeUris(readableTreeUris)
         val storageRoots = activeStorageScan()?.volumes()?.map(StorageVolumeRoot::root)
         val mountedMediaStoreVolumes = if (deviceAvailable) {
             mediaStore.currentVolumeNames()
@@ -739,10 +751,11 @@ internal class AndroidLibraryCatalog(
                 scanState = source.scanState,
                 trackCount = source.trackCount,
                 isAvailable = available,
+                volumeUnavailable = source.kind == LibrarySourceKind.FOLDER && available && source.treeUri !in mountedTrees,
             )
         }
         val visibleSourceIds = sources.asSequence()
-            .filter(LibrarySource::isAvailable)
+            .filter { it.isAvailable && !it.volumeUnavailable }
             .map(LibrarySource::id)
             .toList()
         val deviceTrackLocations = if (deviceAvailable) {
@@ -808,6 +821,16 @@ internal class AndroidLibraryCatalog(
             val candidates = candidateIds.filter(visibleTrackIds::contains).mapNotNull(tracksById::get)
             if (candidates.isEmpty()) null else UnmatchedLibraryRecord(record, candidates)
         }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.record.title })
+    }
+
+    private fun mountedTreeUris(grants: Set<String>): Set<String> {
+        if (grants.isEmpty()) return emptySet()
+        val storage = appContext.getSystemService(StorageManager::class.java)
+        val mounted = storage.storageVolumes.mapNotNullTo(HashSet()) { it.mountedId() }
+        return grants.filterTo(HashSet()) { uri ->
+            val volume = documentTreeLocationPrefix(uri.toUri())?.substringBefore(':')
+            volume == null || volume == PRIMARY_STORAGE_VOLUME || volume in mounted
+        }
     }
 
     private fun readableTreeUris(): Set<String> = folderGrants().mapTo(HashSet(), Uri::toString)

@@ -106,6 +106,7 @@ fun SettingsScreen(
     storageSource: LibrarySource? = null,
     storageScanning: Boolean = false,
     onRefreshLibrary: () -> Unit = {},
+    onRemoveStorageSource: () -> Unit = {},
 ) {
     var editingArtistListName by rememberSaveable { mutableStateOf<String?>(null) }
     val storageScan = LocalStorageScan.current?.let { rememberStorageScanFlow(it, onRefreshLibrary) }
@@ -212,7 +213,7 @@ fun SettingsScreen(
             }
         }
     }
-    storageScan?.let { StorageScanDialogs(it) }
+    storageScan?.let { StorageScanDialogs(it, onRemoveStorageSource) }
     editingArtistListName?.let { name ->
         ArtistSplitListDialog(
             list = ArtistSplitList.valueOf(name),

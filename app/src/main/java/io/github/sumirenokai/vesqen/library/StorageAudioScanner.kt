@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -14,6 +15,13 @@ import kotlinx.coroutines.ensureActive
 /** A mounted shared-storage volume; [id] names it as [fileLocationKey] does: "primary" or a card's UUID. */
 internal data class StorageVolumeRoot(val id: String, val root: File)
 
+/** SAF grants allow reading a tree even when scoped storage prevents walking its filesystem root. */
+internal fun StorageVolume.mountedId(): String? {
+    val mountState = state
+    if (mountState != Environment.MEDIA_MOUNTED && mountState != Environment.MEDIA_MOUNTED_READ_ONLY) return null
+    return if (isPrimary) PRIMARY_STORAGE_VOLUME else uuid?.lowercase(Locale.ROOT)
+}
+
 /**
  * The volumes the whole-storage scan walks (#249): the phone's own storage, memory cards and USB
  * drives that are mounted. Android 9 and 10 have no `StorageVolume.getDirectory`, so a removable
@@ -22,9 +30,7 @@ internal data class StorageVolumeRoot(val id: String, val root: File)
 internal fun mountedStorageVolumes(context: Context): List<StorageVolumeRoot> {
     val manager = context.getSystemService(StorageManager::class.java) ?: return emptyList()
     return manager.storageVolumes.mapNotNull { volume ->
-        val state = volume.state
-        if (state != Environment.MEDIA_MOUNTED && state != Environment.MEDIA_MOUNTED_READ_ONLY) return@mapNotNull null
-        val id = if (volume.isPrimary) PRIMARY_STORAGE_VOLUME else volume.uuid?.lowercase() ?: return@mapNotNull null
+        val id = volume.mountedId() ?: return@mapNotNull null
         val root = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> volume.directory
             volume.isPrimary -> @Suppress("DEPRECATION") Environment.getExternalStorageDirectory()

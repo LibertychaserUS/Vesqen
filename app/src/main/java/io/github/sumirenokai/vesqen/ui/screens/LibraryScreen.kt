@@ -518,7 +518,7 @@ fun LibraryScreen(
                 },
             )
         }
-        storageScan?.let { StorageScanDialogs(it) }
+        storageScan?.let { StorageScanDialogs(it, onRemoveStorageSource) }
         // Kept outside the card: the sheet lists every record, and it stays open while the user works
         // through them, even once the card has nothing else to show.
         if (showUnmatchedRecords && state.unmatchedRecords.isNotEmpty()) {
@@ -2293,7 +2293,7 @@ private fun StorageSourceSheetRow(row: StorageSourceRow, enabled: Boolean, onTur
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // Turning the scan off keeps its rows; only where it cannot run are they removed.
+        // Both build variants confirm removal before handing it to the catalog.
         val turnsOff = row is StorageSourceRow.Scan
         TextButton(
             enabled = enabled,
@@ -2317,6 +2317,7 @@ private fun scanSourceName(progress: LibraryScanProgress): String =
 @Composable
 private fun sourceStatusText(source: LibrarySource): String = when {
     !source.isAvailable -> stringResource(R.string.library_folder_access_needs_renewal)
+    source.volumeUnavailable -> stringResource(R.string.unavailable)
     source.scanState == LibraryScanState.PAUSED -> stringResource(R.string.library_source_paused)
     source.scanState == LibraryScanState.INTERRUPTED -> stringResource(R.string.library_source_interrupted)
     source.scanState == LibraryScanState.FAILED -> stringResource(R.string.library_source_scan_failed)
