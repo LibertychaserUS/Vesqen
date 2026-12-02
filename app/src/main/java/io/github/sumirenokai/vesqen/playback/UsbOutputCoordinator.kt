@@ -291,11 +291,21 @@ internal class UsbOutputCoordinator(
                         if (periodUid != null && player.currentTimeline.getIndexOfPeriod(periodUid) == C.INDEX_UNSET) return@post
                         if (output != null && directSources.none { it.token === output }) return@post
                         val (reason, code) = failure.toStrictFailure()
-                        if (periodUid != null && output == null && reason == UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED) {
-                            val activePlayer = player ?: return@post
-                            selectDirectBoundaryItem(activePlayer, periodUid)
+                        val configuredOrigin = synchronized(lock) { configurationOrigin }
+                        val isRuntimeFailure = output != null || (directOutputOpened && player?.playWhenReady == true)
+                        val refusedPeriod = periodUid?.takeIf { output == null && reason == UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED }
+                        val origin = when {
+                            refusedPeriod != null -> UsbOutputFailureOrigin.TRACK_TRANSITION
+                            reason == UsbOutputFailure.DEVICE_DISCONNECTED || (isRuntimeFailure && configuredOrigin.isColdConfiguration()) ->
+                                UsbOutputFailureOrigin.ROUTE_CHANGE
+                            else -> configuredOrigin
                         }
-                        failClosed(reason, code, expectedGeneration = generation, directDetails = details, selectedDirectFailure = true)
+                        if (refusedPeriod != null) {
+                            val activePlayer = player ?: return@post
+                            selectDirectBoundaryItem(activePlayer, refusedPeriod)
+                        }
+                        failClosed(reason, code, expectedGeneration = generation, origin = origin,
+                            directDetails = details, selectedDirectFailure = true)
                     }
                 }
             }
@@ -449,11 +459,12 @@ internal class UsbOutputCoordinator(
                 publishDirectActiveIfPlaying()
                 return
             }
+            val origin = if (playbackRequested) UsbOutputFailureOrigin.TRACK_TRANSITION else UsbOutputFailureOrigin.QUEUE_RESTORE
             if (!strictOutputAllowed()) {
-                handleExpiredTrial(if (playbackRequested) UsbOutputFailureOrigin.TRACK_TRANSITION else UsbOutputFailureOrigin.QUEUE_RESTORE)
+                handleExpiredTrial(origin)
                 return
             }
-            if (!requestPauseForSourceQuality()) publishDirectActiveIfPlaying()
+            if (!requestPauseForSourceQuality(origin)) publishDirectActiveIfPlaying()
             return
         }
         if (currentMode() == UsbOutputMode.STRICT_BIT_PERFECT) {
@@ -536,7 +547,7 @@ internal class UsbOutputCoordinator(
             handleExpiredTrial(UsbOutputFailureOrigin.USER_PLAYBACK)
             return
         }
-        if (requestPauseForSourceQuality()) return
+        if (requestPauseForSourceQuality(UsbOutputFailureOrigin.USER_PLAYBACK)) return
         if (directRoute?.streaming == true &&
             stateRepository.snapshot().phase == UsbOutputPhase.APPLYING
         ) {
@@ -774,11 +785,15 @@ internal class UsbOutputCoordinator(
         updateSource(activePlayer.currentMediaItem)
         // Checked whenever strict output is prepared, never mid-track: a song that is already
         // playing finishes, and the next attempt stops like any other strict failure (#119).
+        val playbackRequested = activePlayer.playWhenReady || synchronized(lock) { resumeAfterConfiguration }
+        val origin = synchronized(lock) { configurationOrigin }.let {
+            if (playbackRequested && it.isColdConfiguration()) UsbOutputFailureOrigin.TRACK_TRANSITION else it
+        }
         if (!strictOutputAllowed()) {
-            handleExpiredTrial(synchronized(lock) { configurationOrigin })
+            handleExpiredTrial(origin)
             return
         }
-        if ((activePlayer.playWhenReady || synchronized(lock) { resumeAfterConfiguration }) && requestPauseForSourceQuality()) return
+        if (playbackRequested && requestPauseForSourceQuality(origin)) return
         enforceNeutralProcessing(activePlayer)
         val route = directRoute
         if (route == null) {
@@ -1605,7 +1620,7 @@ internal class UsbOutputCoordinator(
                 selectDirectBoundaryItem(activePlayer, periodUid)
                 if (!isGenerationCurrent(generation)) return@post
                 if (expired) handleExpiredTrial(UsbOutputFailureOrigin.TRACK_TRANSITION)
-                else requestPauseForSourceQuality()
+                else requestPauseForSourceQuality(UsbOutputFailureOrigin.TRACK_TRANSITION)
             }
         }
     }
@@ -1618,10 +1633,13 @@ internal class UsbOutputCoordinator(
         }
     }
 
-    private fun requestPauseForSourceQuality(): Boolean {
+    private fun UsbOutputFailureOrigin.isColdConfiguration(): Boolean =
+        this == UsbOutputFailureOrigin.SERVICE_START || this == UsbOutputFailureOrigin.QUEUE_RESTORE
+
+    private fun requestPauseForSourceQuality(origin: UsbOutputFailureOrigin): Boolean {
         val quality = sourceQuality() ?: return false
         if (!preferences.getBoolean(PAUSE_WHEN_NOT_STRICT, false)) return false
-        failClosed(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, quality.pauseCode)
+        failClosed(UsbOutputFailure.SOURCE_FORMAT_UNSUPPORTED, quality.pauseCode, origin = origin)
         return true
     }
 

@@ -1837,6 +1837,16 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `a live USB transfer failure is not labelled as queue restoration`() {
+        reachDirectActive()
+        ReflectionHelpers.setField(coordinator, "configurationOrigin", UsbOutputFailureOrigin.QUEUE_RESTORE)
+        checkNotNull(direct.listener).onFailed(DirectUsbFailure(DirectUsbFailure.Reason.USB_TRANSFER_FAILED, "transfer"))
+        idle()
+        assertEquals(UsbOutputPhase.FAILED, status().phase)
+        assertEquals(UsbOutputFailureOrigin.ROUTE_CHANGE, status().failureOrigin)
+    }
+
+    @Test
     fun `a policy refusal of the next item names and selects that item`() {
         reachDirectActive(listOf(mediaItem(mediaId = "a"), mediaItem(mediaId = "b", sampleRateHz = 352_800)))
         val next = player.currentTimeline.getUidOfPeriod(1)
