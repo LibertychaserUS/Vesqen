@@ -69,6 +69,30 @@ class StrictPcmAudioSinkTest {
     private fun pcm() = ByteBuffer.allocate(4)
 
     @Test
+    fun `trimmed gapless frames do not shift the next item's position`() {
+        val consuming = Proxy.newProxyInstance(AudioOutput::class.java.classLoader, arrayOf(AudioOutput::class.java)) { _, m, a ->
+            when (m.name) {
+                "write" -> { (a!![0] as ByteBuffer).let { it.position(it.limit()) }; true }
+                "getPositionUs" -> 10_000_000L
+                "getBufferSizeInFrames" -> 0L
+                "isStalled", "isOffloadedPlayback" -> false
+                "canReuseAudioOutput" -> true
+                else -> null
+            }
+        } as AudioOutput
+        val sink = StrictPcmAudioSink(provider(onOutput = { consuming }))
+        fun block() = ByteBuffer.allocateDirect(4_800 * 4)
+        sink.configure(AudioSink.AudioSinkConfig.Builder(format.buildUpon().setEncoderDelay(2_400).setEncoderPadding(2_400).build()).build())
+        assertTrue(sink.handleBuffer(block(), 0, 1))
+        assertTrue(sink.handleBuffer(block(), 100_000, 1))
+        assertTrue(sink.handleBuffer(block(), 200_000, 1))
+        sink.configure(AudioSink.AudioSinkConfig.Builder(format).build())
+        sink.handleDiscontinuity()
+        assertTrue(sink.handleBuffer(block(), 200_000, 1))
+        assertEquals(300_000L, sink.getCurrentPositionUs(false))
+    }
+
+    @Test
     fun `a format the provider refuses is a configuration error`() {
         val cause = AudioOutputProvider.ConfigurationException("no")
         val sink = StrictPcmAudioSink(provider(onConfigure = { throw cause }, onOutput = { error("unused") }))
