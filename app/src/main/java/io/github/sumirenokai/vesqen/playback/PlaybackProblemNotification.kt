@@ -33,7 +33,9 @@ internal class PlaybackProblemNotification(private val context: Context) {
                 .build(),
         )
         val title = interruption.trackTitle.ifBlank { context.getString(R.string.unknown_title) }
-        val text = context.getString(interruption.kind.notificationText())
+        val text = context.getString(
+            interruption.kind?.notificationText() ?: R.string.usb_pause_notification,
+        )
         val openApp = PendingIntent.getActivity(
             context,
             0,

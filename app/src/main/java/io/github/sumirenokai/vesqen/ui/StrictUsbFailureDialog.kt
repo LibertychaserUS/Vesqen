@@ -25,6 +25,9 @@ import io.github.sumirenokai.vesqen.playback.UsbOutputMode
 import io.github.sumirenokai.vesqen.playback.UsbOutputStatus
 import io.github.sumirenokai.vesqen.ui.components.ScrollableDialogBody
 import io.github.sumirenokai.vesqen.ui.screens.strictUsbFailureReason
+import io.github.sumirenokai.vesqen.playback.failureInterruptsUser
+import io.github.sumirenokai.vesqen.playback.isFormatRefusal
+import io.github.sumirenokai.vesqen.playback.userInitiatedAttempt
 
 @Composable
 internal fun StrictUsbUnavailableDialog(
@@ -56,34 +59,6 @@ internal fun StrictUsbUnavailableDialog(
     )
 }
 
-/**
- * #34: a failure interrupts with a dialog only when it blocked something the user asked for:
- * pressing play, the next track of a queue they started, or changing the output mode. Failures
- * from startup, queue restore, route or processing changes and service stop stay non-modal;
- * the Now status chip and output dialog, Chain and Settings show the reason.
- */
-internal fun UsbOutputStatus.failureInterruptsUser(): Boolean = failure != null && userInitiatedAttempt()
-
-private fun UsbOutputStatus.userInitiatedAttempt(): Boolean = when (failureOrigin) {
-    UsbOutputFailureOrigin.USER_PLAYBACK,
-    UsbOutputFailureOrigin.TRACK_TRANSITION,
-    UsbOutputFailureOrigin.USER_MODE_CHANGE,
-    -> true
-    UsbOutputFailureOrigin.SERVICE_START,
-    UsbOutputFailureOrigin.QUEUE_RESTORE,
-    UsbOutputFailureOrigin.ROUTE_CHANGE,
-    UsbOutputFailureOrigin.PROCESSING_CHANGE,
-    UsbOutputFailureOrigin.SERVICE_STOP,
-    null,
-    -> false
-}
-
-private fun UsbOutputStatus.isFormatRefusal(): Boolean = decisionCode in setOf(
-    "strict_usb.no_matching_mixer_attribute", "strict_usb.audio_track_format_mismatch",
-    "direct_usb.no_matching_direct_format", "direct_usb.no_matching_format", "direct_usb.decoder_precision_lost",
-    "direct_usb.source_bit_depth_unsupported", "direct_usb.rate_unsupported", "direct_usb.channels_unsupported",
-)
-
 /** #245: another DAC does not undo the setting, and the reason already says how to retry. */
 internal fun UsbOutputFailure.dialogAddsGenericAdvice(): Boolean = this != UsbOutputFailure.MIXER_CLEAR_FAILED
 
@@ -114,6 +89,8 @@ internal fun StrictUsbFailureDialog(
     onSetUsbOutputMode: (UsbOutputMode) -> Unit,
     onOpenPremium: (() -> Unit)? = null,
     onSkipTrack: (() -> Unit)? = null,
+    allowFailureDialog: Boolean = status.failureInterruptsUser(),
+    onFailureHandled: () -> Unit = {},
     onResumeAfterOutputChange: () -> Unit = {},
     onAnswerUsbOutputConsent: (UsbOutputStatus, Boolean) -> Unit = { _, _ -> },
 ) {
@@ -191,14 +168,18 @@ internal fun StrictUsbFailureDialog(
         }
         return
     }
-    val failure = status.failure?.takeIf { status.failureInterruptsUser() } ?: return
+    val failure = status.failure?.takeIf { allowFailureDialog } ?: return
+    val acknowledge = {
+        dismissedFailure = failureKey
+        onFailureHandled()
+    }
     val skip = onSkipTrack?.takeIf { status.isFormatRefusal() }
     // #119: an ended trial is not fixed by another DAC; offer Pro features instead of keeping strict.
     val openPremium = onOpenPremium?.takeIf { failure == UsbOutputFailure.TRIAL_ENDED }
 
     AlertDialog(
         modifier = Modifier.testTag("vesqen.output.failure-dialog"),
-        onDismissRequest = { dismissedFailure = failureKey },
+        onDismissRequest = acknowledge,
         title = { Text(stringResource(if (status.systemOutputBlocked) R.string.settings_system_output else R.string.chain_strict_failed_title)) },
         text = {
             val reason = when (status.decisionCode) {
@@ -220,6 +201,7 @@ internal fun StrictUsbFailureDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    acknowledge()
                     onSetUsbOutputMode(UsbOutputMode.SYSTEM)
                     if (status.isFormatRefusal()) onResumeAfterOutputChange()
                 },
@@ -231,18 +213,18 @@ internal fun StrictUsbFailureDialog(
             if (openPremium != null) {
                 TextButton(
                     onClick = {
-                        dismissedFailure = failureKey
+                        acknowledge()
                         openPremium()
                     },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.output.open-premium"),
                 ) { Text(stringResource(R.string.premium_open)) }
             } else if (skip != null) {
-                TextButton(onClick = { dismissedFailure = failureKey; skip() }) {
+                TextButton(onClick = { acknowledge(); skip() }) {
                     Text(stringResource(R.string.usb_skip_incompatible))
                 }
             } else {
                 TextButton(
-                    onClick = { dismissedFailure = failureKey },
+                    onClick = acknowledge,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.output.keep-strict"),
                 ) { Text(stringResource(if (status.systemOutputBlocked) R.string.close else R.string.player_keep_strict_output)) }
             }

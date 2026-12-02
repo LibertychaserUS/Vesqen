@@ -13,7 +13,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.ui.dialogAddsGenericAdvice
-import io.github.sumirenokai.vesqen.ui.failureInterruptsUser
 import io.github.sumirenokai.vesqen.ui.screens.directUsbFailureSpec
 import java.util.concurrent.TimeUnit
 import org.junit.After

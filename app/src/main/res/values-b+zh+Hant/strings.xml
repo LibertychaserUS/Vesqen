@@ -1166,4 +1166,5 @@
     <string name="usb_pause_for_quality">無法嚴格輸出時暫停</string>
     <string name="usb_pause_for_quality_body">曲目需要轉換或嚴格輸出試用結束時暫停播放。</string>
     <string name="usb_skip_incompatible">跳過這首</string>
+    <string name="usb_pause_notification">嚴格 USB 輸出已暫停。開啟 Vesqen 查看原因。</string>
 </resources>

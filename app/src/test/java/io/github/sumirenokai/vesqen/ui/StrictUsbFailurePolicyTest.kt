@@ -1,6 +1,7 @@
 package io.github.sumirenokai.vesqen.ui
 
 import io.github.sumirenokai.vesqen.playback.UsbOutputFailure
+import io.github.sumirenokai.vesqen.playback.failureInterruptsUser
 import io.github.sumirenokai.vesqen.playback.UsbOutputFailureOrigin
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
 import io.github.sumirenokai.vesqen.playback.UsbOutputPhase
@@ -28,6 +29,15 @@ class StrictUsbFailurePolicyTest {
             assertEquals(origin.toString(), origin in interrupting, status.failureInterruptsUser())
         }
         assertFalse(UsbOutputStatus(failureOrigin = UsbOutputFailureOrigin.USER_PLAYBACK).failureInterruptsUser())
+    }
+
+    @Test fun `unplugging stays nonmodal but losing permission during playback needs an explanation`() {
+        val unplugged = UsbOutputStatus(mode = UsbOutputMode.STRICT_BIT_PERFECT, phase = UsbOutputPhase.FAILED,
+            failure = UsbOutputFailure.DEVICE_DISCONNECTED, failureOrigin = UsbOutputFailureOrigin.USER_PLAYBACK)
+        val revoked = unplugged.copy(failure = UsbOutputFailure.PLATFORM_ERROR, decisionCode = "direct_usb.usb_permission_revoked",
+            failureOrigin = UsbOutputFailureOrigin.ROUTE_CHANGE)
+        assertFalse(unplugged.failureInterruptsUser())
+        assertTrue(revoked.failureInterruptsUser())
     }
 
     @Test fun `only a failed undo of the mixer setting leaves out the generic advice`() {

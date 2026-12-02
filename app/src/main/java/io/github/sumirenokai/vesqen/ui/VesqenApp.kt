@@ -882,10 +882,7 @@ fun VesqenAppContent(
             },
             onNotNow = screenOffKeepAlive::finishGuidance,
         )
-    } else if (playbackInterruptions != null && playbackInterruption != null &&
-        // A strict USB failure explains itself below.
-        state.playback.usbOutputStatus.phase != UsbOutputPhase.FAILED
-    ) {
+    } else if (playbackInterruptions != null && playbackInterruption?.kind != null) {
         val acknowledge = { playbackInterruptions.acknowledge(playbackInterruption.id) }
         PlaybackProblemDialog(
             interruption = playbackInterruption,
@@ -905,7 +902,11 @@ fun VesqenAppContent(
     } else {
         // A failure waits while any explanation above is open.
         StrictUsbFailureDialog(
-            status = state.playback.usbOutputStatus,
+            status = playbackInterruption?.strictOutput ?: state.playback.usbOutputStatus,
+            allowFailureDialog = playbackInterruptions == null || playbackInterruption?.strictOutput != null,
+            onFailureHandled = {
+                playbackInterruption?.let { playbackInterruptions?.acknowledge(it.id) }
+            },
             canChangeOutputMode = state.playback.canSetUsbOutputMode,
             onSetUsbOutputMode = setUsbOutputMode,
             onOpenPremium = if (premiumAccess != null) ::openPremium else null,

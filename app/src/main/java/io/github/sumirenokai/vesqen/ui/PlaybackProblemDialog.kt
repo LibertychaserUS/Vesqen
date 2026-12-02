@@ -42,7 +42,8 @@ internal fun PlaybackProblemDialog(
     onNext: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val unplayable = interruption.kind == PlaybackProblem.UNPLAYABLE_TRACK
+    val problem = requireNotNull(interruption.kind)
+    val unplayable = problem == PlaybackProblem.UNPLAYABLE_TRACK
     val ok = @Composable {
         TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp).testTag("vesqen.playback-problem.ok")) {
             Text(stringResource(R.string.playback_problem_ok))
@@ -66,7 +67,7 @@ internal fun PlaybackProblemDialog(
                             interruption.trackTitle.ifBlank { stringResource(R.string.unknown_title) },
                         )
                     } else {
-                        stringResource(interruption.kind.message())
+                        stringResource(problem.message())
                     },
                 )
                 if (unplayable && showAutoSkipNote) {

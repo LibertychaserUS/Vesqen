@@ -1198,4 +1198,5 @@
     <string name="usb_pause_for_quality">Pause when strict output is unavailable</string>
     <string name="usb_pause_for_quality_body">Pause for tracks that require conversion or when the strict output trial ends.</string>
     <string name="usb_skip_incompatible">Skip this track</string>
+    <string name="usb_pause_notification">Strict USB output paused. Open Vesqen for details.</string>
 </resources>

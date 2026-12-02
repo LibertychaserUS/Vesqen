@@ -28,6 +28,11 @@ import io.github.sumirenokai.vesqen.ui.LocalUnplayableTrackSettings
 import io.github.sumirenokai.vesqen.ui.screens.LocalDsdConversionSettings
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        io.github.sumirenokai.vesqen.playback.PlaybackProblemNotification(this).cancel()
+    }
+
     /** Counts requests to show the Pro features page, such as after an activation link (#120). */
     private val premiumRequests = mutableIntStateOf(0)
 
