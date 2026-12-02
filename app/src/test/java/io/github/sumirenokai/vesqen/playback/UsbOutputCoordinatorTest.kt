@@ -135,8 +135,8 @@ class UsbOutputCoordinatorTest {
             mixerAdapter = mixer,
             strictOutputAllowed = { strictAllowed },
             directRoute = direct,
-            onDuckIgnored = { ignoredDuckEvents++ },
             onPlayerStopping = { sleepTimer?.onPlayerStopping(it) },
+            onDuckIgnored = { ignoredDuckEvents++ },
         )
         coordinator.attachPlayer(player)
     }
