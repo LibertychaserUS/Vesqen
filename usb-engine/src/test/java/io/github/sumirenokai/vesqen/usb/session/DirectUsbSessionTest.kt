@@ -42,6 +42,7 @@ class DirectUsbSessionTest {
     private var streams = UsbStreamFactory { _, _ -> UsbStreamFactory.Creation.Created(stream.also { events += "stream created" }) }
     private var topology = JBL
     private var reconfiguring: () -> Unit = {}
+    private var reconfigured: () -> Unit = {}
     private val session by lazy {
         DirectUsbSession(
             device = UsbDeviceIdentity(deviceId = 1003, vendorId = 0x0ecb, productId = 0x2107),
@@ -53,6 +54,8 @@ class DirectUsbSessionTest {
             timing = DirectUsbSession.Timing(monitorPeriodMs = 10, retireTimeoutMs = 150, destroyTimeoutMs = 1, destroyRetryMs = 20),
             listener = object : DirectUsbSession.Listener {
                 override fun onReconfiguring() = reconfiguring()
+
+                override fun onReconfigured(plan: StreamingPlan) = reconfigured()
 
                 override fun onFailed(failure: DirectUsbFailure) {
                     failures += failure
@@ -80,38 +83,40 @@ class DirectUsbSessionTest {
 
     @Test
     fun `publishing Streaming waits for the epoch observer after the stream starts`() {
+        assertTrue(takeOverWhileEpochHeld(startSucceeds = true) is DirectUsbSession.Takeover.Ready)
+        assertEquals(DirectUsbSession.State.Streaming(PLAN), session.state)
+    }
+
+    @Test
+    fun `publishing Releasing for failed takeover waits for the epoch observer`() {
+        val attempt = takeOverWhileEpochHeld(startSucceeds = false) as DirectUsbSession.Takeover.Failed
+        assertEquals(Reason.USB_ENGINE_UNAVAILABLE, attempt.failure.reason)
+        assertEquals(attempt.failure, (session.state as DirectUsbSession.State.Released).failure)
+    }
+
+    private fun takeOverWhileEpochHeld(startSucceeds: Boolean): DirectUsbSession.Takeover {
         val worker = control.submit<Thread> { Thread.currentThread() }.get(2, TimeUnit.SECONDS)
-        val started = CountDownLatch(1)
+        val starting = CountDownLatch(1)
         val resume = CountDownLatch(1)
         val done = CountDownLatch(1)
+        val result = AtomicReference<DirectUsbSession.Takeover>()
         stream.onStart = {
-            started.countDown()
+            starting.countDown()
             check(resume.await(5, TimeUnit.SECONDS))
+            startSucceeds
         }
-        session.takeOver(PLAN, START_VOLUME) { done.countDown() }
-        assertTrue(started.await(2, TimeUnit.SECONDS))
+        session.takeOver(PLAN, START_VOLUME) {
+            result.set(it)
+            done.countDown()
+        }
         try {
+            assertTrue(starting.await(2, TimeUnit.SECONDS))
             assertStateWhileEpochHeld(worker, DirectUsbSession.State.TakingOver, done, resume::countDown)
         } finally {
             resume.countDown()
         }
         assertTrue(done.await(2, TimeUnit.SECONDS))
-        assertEquals(DirectUsbSession.State.Streaming(PLAN), session.state)
-    }
-
-    @Test
-    fun `publishing Releasing waits for the epoch observer before cleanup starts`() {
-        takeOver()
-        val worker = control.submit<Thread> { Thread.currentThread() }.get(2, TimeUnit.SECONDS)
-        val destroying = CountDownLatch(1)
-        stream.onDestroy = destroying::countDown
-
-        assertStateWhileEpochHeld(worker, DirectUsbSession.State.Streaming(PLAN), destroying) {
-            session.release()
-        }
-
-        assertTrue(released.await(2, TimeUnit.SECONDS))
-        assertEquals(0L, destroying.count)
+        return requireNotNull(result.get())
     }
 
     @Test
@@ -420,7 +425,17 @@ class DirectUsbSessionTest {
             observed.set(session.state to Thread.currentThread())
             events += "reconfiguring"
         }
-        val next = FakeStream(events)
+        val starting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        reconfigured = done::countDown
+        val next = FakeStream(events).apply {
+            onStart = {
+                starting.countDown()
+                check(resume.await(5, TimeUnit.SECONDS))
+                true
+            }
+        }
         var creations = 0
         streams = UsbStreamFactory { _, _ -> UsbStreamFactory.Creation.Created(if (creations++ == 0) stream else next) }
         takeOver()
@@ -428,6 +443,12 @@ class DirectUsbSessionTest {
         val plan = PLAN.copy(sampleRateHz = 44_100, ringFrames = 22_050)
 
         val output = session.openOutput(plan)
+        try {
+            assertTrue(starting.await(2, TimeUnit.SECONDS))
+            assertStateWhileEpochHeld(worker, DirectUsbSession.State.Reconfiguring, done, resume::countDown)
+        } finally {
+            resume.countDown()
+        }
         assertTrue(waitUntil { output.readStats() != null })
 
         assertEquals(DirectUsbSession.State.Reconfiguring to worker, observed.get())
@@ -1442,7 +1463,7 @@ class DirectUsbSessionTest {
         @Volatile
         var onDestroy: () -> Unit = {}
         var onRunning: () -> Unit = {}
-        var onStart: () -> Unit = {}
+        var onStart: () -> Boolean = { true }
         val writes = CopyOnWriteArrayList<Pair<Long, Int>>()
         val lost = java.util.concurrent.ConcurrentHashMap<Long, Long>()
         val delivered = java.util.concurrent.ConcurrentHashMap<Long, Long>()
@@ -1453,8 +1474,7 @@ class DirectUsbSessionTest {
 
         override fun start(): Boolean {
             events += "stream started"
-            onStart()
-            return true
+            return onStart()
         }
 
         @Synchronized
