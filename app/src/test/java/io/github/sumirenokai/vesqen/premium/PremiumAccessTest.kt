@@ -64,6 +64,20 @@ class PremiumAccessTest {
         assertEquals(PremiumState.TrialEnded, access.refresh())
     }
 
+    @Test fun `moving the clock forward ends the trial and moving it back does not restore it`() {
+        val access = access()
+        access.onStrictOutputActive()
+        val start = now
+
+        now += 8 * day
+        assertEquals(PremiumState.TrialEnded, access.refresh())
+        assertFalse(access.strictOutputAllowed())
+
+        now = start
+        assertEquals(PremiumState.TrialEnded, access.refresh())
+        assertFalse(access.strictOutputAllowed())
+    }
+
     @Test fun `the trial and the clock floor survive a restart`() {
         access().onStrictOutputActive()
         now += 7 * day
