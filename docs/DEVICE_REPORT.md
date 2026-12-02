@@ -238,7 +238,10 @@ assessment enums via `DeviceReportVocabulary`; the sample includes Bluetooth and
 reasoned `UNKNOWN` transition condition. Crash limits and name patterns come from
 `CrashCapture` and `CrashReportStore`; the sample includes a crash with a cause and a
 filtered frame. Servers reject unknown fields, so a server that accepts `crashes` must
-be deployed before an app that can send it. `DeviceReportContractTest` fails when either differs
+be deployed before an app that can send it. The same order applies to new allowed
+values: `route.output_declaration` accepts `TRACK NOT STRICT` (strict mode playing a
+track it cannot output strictly; owner decision 2026-12-02, #442 J28), and a server
+with the older vocabulary rejects a report that carries it. `DeviceReportContractTest` fails when either differs
 from the code and writes the current output under `app/build/contracts/` for review.
 The report server validates against these files instead of its own copies.
 
