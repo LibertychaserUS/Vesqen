@@ -42,8 +42,8 @@ private fun isAllowedApkSource(value: String, allowLocalhost: Boolean, allowGitH
     val uri = httpsDownloadUri(value) ?: return false
     val host = requireNotNull(uri.host).lowercase()
     if (host == "localhost") return allowLocalhost
-    if (host == "sumirenokai.com" || host.endsWith(".sumirenokai.com")) return true
     if (uri.port != -1 && uri.port != 443) return false
+    if (host == "sumirenokai.com" || host.endsWith(".sumirenokai.com")) return true
     return when (host) {
         "github.com" -> isVesqenReleasePath(uri)
         "release-assets.githubusercontent.com", "objects.githubusercontent.com" -> allowGitHubAssetHosts

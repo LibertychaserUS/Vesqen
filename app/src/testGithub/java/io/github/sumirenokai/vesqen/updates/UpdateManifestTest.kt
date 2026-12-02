@@ -41,6 +41,14 @@ class UpdateManifestTest {
         }
     }
 
+    @Test fun `project hosts accept only the default HTTPS port`() {
+        for (host in listOf("sumirenokai.com", "vesqen.sumirenokai.com")) {
+            validateUrls("https://$host:443/app.apk")
+            val otherPort = "https://$host:8443/app.apk"
+            assertThrows(host, IllegalArgumentException::class.java) { validateUrls(otherPort) }
+        }
+    }
+
     @Test fun `GitHub CDN hosts are only valid after a redirect`() {
         for (host in listOf("release-assets.githubusercontent.com", "objects.githubusercontent.com")) {
             assertThrows(host, IllegalArgumentException::class.java) { validateUrls("https://$host/app.apk") }
