@@ -30,7 +30,7 @@ class VesqenAudioRendererDeviceTest {
         assertEquals(AudioFormat.ENCODING_PCM_16BIT, requestedEncoding("OMX.vivo.mp3.decoder"))
         assertEquals(AudioFormat.ENCODING_PCM_FLOAT, requestedEncoding("c2.android.mp3.decoder"))
         val withoutRequest = MediaFormat.createAudioFormat("audio/mpeg", 44_100, 2)
-        withoutRequest.keepIntegerPcmForOmx("OMX.google.mp3.decoder")
+        withoutRequest.adaptToDecoder("OMX.google.mp3.decoder")
         assertFalse(withoutRequest.containsKey(MediaFormat.KEY_PCM_ENCODING))
     }
 
@@ -89,7 +89,7 @@ class VesqenAudioRendererDeviceTest {
     private fun requestedEncoding(codecName: String): Int {
         val format = MediaFormat.createAudioFormat("audio/mpeg", 44_100, 2)
         format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
-        format.keepIntegerPcmForOmx(codecName)
+        format.adaptToDecoder(codecName)
         return format.getInteger(MediaFormat.KEY_PCM_ENCODING)
     }
 }

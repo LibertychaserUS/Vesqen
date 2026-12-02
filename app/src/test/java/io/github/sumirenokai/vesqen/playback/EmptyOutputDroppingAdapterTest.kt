@@ -53,6 +53,21 @@ class EmptyOutputDroppingAdapterTest {
         assertSame(plain, adapterFor("c2.android.flac.decoder"))
     }
 
+    @Test
+    fun `lossy Codec2 uses integer PCM only for direct USB`() {
+        fun requestedEncoding(mime: String, direct: Boolean): Int = MediaFormat().apply {
+            setString(MediaFormat.KEY_MIME, mime)
+            setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_FLOAT)
+            adaptToDecoder("c2.android.decoder", directUsbOutput = direct)
+        }.getInteger(MediaFormat.KEY_PCM_ENCODING)
+
+        for (lossy in listOf("audio/mpeg", "audio/mp4a-latm")) {
+            assertEquals(lossy, android.media.AudioFormat.ENCODING_PCM_16BIT, requestedEncoding(lossy, direct = true))
+            assertEquals(lossy, android.media.AudioFormat.ENCODING_PCM_FLOAT, requestedEncoding(lossy, direct = false))
+        }
+        assertEquals(android.media.AudioFormat.ENCODING_PCM_FLOAT, requestedEncoding("audio/flac", direct = true))
+    }
+
     private data class Output(val index: Int, val size: Int, val flags: Int)
 
     /** Hands out [outputs] in order, then reports that none is ready; anything else is unexpected. */

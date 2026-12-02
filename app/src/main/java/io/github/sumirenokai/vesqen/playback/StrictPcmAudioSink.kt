@@ -55,6 +55,7 @@ internal class StrictPcmAudioSink(
     private var startNeedsSync = false
     private var writtenBytes = 0L
     private var submittedBytes = 0L
+    private var trimmedFramesFromPreviousItems = 0L
     private var inputBuffer: ByteBuffer? = null
     private var handledEndOfStream = false
 
@@ -157,6 +158,9 @@ internal class StrictPcmAudioSink(
                 flush()
                 trimmer = pending.newTrimmer()
             } else {
+                trimmer?.let {
+                    trimmedFramesFromPreviousItems += it.trimmedDelayFrames + it.pendingPaddingFrames
+                }
                 configuration = pending
                 pendingConfiguration = null
                 trimmer = pending.newTrimmer()
@@ -171,7 +175,11 @@ internal class StrictPcmAudioSink(
         }
         if (inputBuffer == null) {
             if (!buffer.hasRemaining()) return true
-            val expectedUs = startMediaTimeUs + active.durationUs(submittedBytes / active.frameSize)
+            // The current tail is still eligible to play. Count its padding once a new item owns
+            // the output, along with the encoder delay discarded from buffers already submitted.
+            val delayFrames = trimmer?.trimmedDelayFrames ?: 0L
+            val submittedFrames = submittedBytes / active.frameSize
+            val expectedUs = startMediaTimeUs + active.durationUs(submittedFrames - trimmedFramesFromPreviousItems - delayFrames)
             if (startNeedsSync || abs(expectedUs - presentationTimeUs) > MAX_TIMESTAMP_DRIFT_US) {
                 startMediaTimeUs += presentationTimeUs - expectedUs
                 startNeedsSync = false
@@ -275,6 +283,7 @@ internal class StrictPcmAudioSink(
         trimmedInput = null
         writtenBytes = 0
         submittedBytes = 0
+        trimmedFramesFromPreviousItems = 0
         startNeedsInit = true
         startNeedsSync = false
         handledEndOfStream = false

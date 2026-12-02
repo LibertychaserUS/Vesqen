@@ -19,6 +19,7 @@ import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import io.github.sumirenokai.vesqen.library.codecIsLossless
 import io.github.sumirenokai.vesqen.telemetry.DecoderOutputFormat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -66,6 +67,7 @@ internal class VesqenAudioRenderersFactory(
                 context, EmptyOutputDroppingAdapterFactory(codecAdapterFactory),
                 mediaCodecSelector.withoutMislabellingDecoders(), enableDecoderFallback,
                 eventHandler, eventListener, audioSink, onDecoderOutputFormat,
+                directUsbOutput = { directRoute?.streaming == true },
             ),
         )
     }
@@ -81,6 +83,7 @@ private class VesqenAudioRenderer(
     eventListener: AudioRendererEventListener,
     audioSink: AudioSink,
     private val onDecoderOutputFormat: (Format, DecoderOutputFormat) -> Unit,
+    private val directUsbOutput: () -> Boolean,
 ) : MediaCodecAudioRenderer(
     context, codecAdapterFactory, mediaCodecSelector, enableDecoderFallback,
     eventHandler, eventListener, audioSink,
@@ -92,7 +95,7 @@ private class VesqenAudioRenderer(
         codecOperatingRate: Float,
     ): MediaCodecAdapter.Configuration =
         super.getMediaCodecConfiguration(codecInfo, format, crypto, codecOperatingRate).also {
-            it.mediaFormat.adaptToDecoder(codecInfo.name)
+            it.mediaFormat.adaptToDecoder(codecInfo.name, directUsbOutput = directUsbOutput())
         }
 
     override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
@@ -172,8 +175,9 @@ internal class EmptyOutputDroppingAdapter(private val delegate: MediaCodecAdapte
 }
 
 /** What every Vesqen audio renderer changes in Media3's codec configuration for the chosen decoder. */
-internal fun MediaFormat.adaptToDecoder(codecName: String) {
-    keepIntegerPcmForOmx(codecName)
+internal fun MediaFormat.adaptToDecoder(codecName: String, directUsbOutput: Boolean = false) {
+    val lossyDirect = directUsbOutput && codecIsLossless(getString(MediaFormat.KEY_MIME)) == false
+    keepIntegerPcmForDecoder(codecName, lossyDirect)
     useQualcommAlacCookie(codecName)
 }
 
@@ -220,9 +224,11 @@ private const val ALAC_CONFIG_BYTES = 24
  * that request themselves. For an OMX decoder that cannot produce float, ACodec converts its
  * output, and on Android 9 the app crashed there the moment an MP3 started (#107). The same ACodec
  * code still ships in later versions for vendor OMX decoders, so OMX decoders keep 16-bit PCM.
+ * Direct USB also requests integer output for lossy sources, so its format gate can use the
+ * decoder's result without converting float samples to the DAC's integer precision (Q26).
  */
-internal fun MediaFormat.keepIntegerPcmForOmx(codecName: String) {
-    if (!codecName.startsWith("c2.") && containsKey(MediaFormat.KEY_PCM_ENCODING) &&
+private fun MediaFormat.keepIntegerPcmForDecoder(codecName: String, lossyDirect: Boolean) {
+    if ((lossyDirect || !codecName.startsWith("c2.")) && containsKey(MediaFormat.KEY_PCM_ENCODING) &&
         getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
     ) {
         setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)

@@ -423,6 +423,47 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `a call after stop does not resume a retained USB session`() {
+        reachDirectActive()
+        player.stop()
+        idle()
+        assertEquals(Player.STATE_IDLE, player.playbackState)
+        assertTrue(player.playWhenReady)
+        assertFalse("release" in direct.calls)
+
+        direct.deferTakeover = true
+        coordinator.onCommunicationChanged(true)
+        coordinator.onCommunicationChanged(false)
+        idle()
+        direct.deferTakeover = false
+        checkNotNull(direct.pendingRelease)(RELEASED)
+        idle()
+        assertFalse("Unexpected takeover after stop: ${direct.calls}", "takeOver" in direct.calls)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
+    fun `focus gain after a non USB error does not resume a retained session`() {
+        reachDirectActive()
+        reportedPlaybackState = Player.STATE_IDLE
+        coordinator.onPlayerError(androidx.media3.common.PlaybackException(
+            "source error", null, androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND))
+        idle()
+        assertTrue(player.playWhenReady)
+        assertFalse("release" in direct.calls)
+
+        direct.deferTakeover = true
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        idle()
+        direct.deferTakeover = false
+        checkNotNull(direct.pendingRelease)(RELEASED)
+        idle()
+        assertFalse("takeOver" in direct.calls)
+        assertFalse(player.playWhenReady)
+    }
+
+    @Test
     fun `a synchronous release failure during a call remains visible`() {
         reachDirectActive()
         direct.recoveryPending = true
@@ -1140,6 +1181,19 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `an ended queue releases the DAC by the pause deadline`() {
+        reachDirectActive()
+        player.clearMediaItems()
+        idle()
+        assertEquals(Player.STATE_ENDED, player.playbackState)
+        assertTrue(player.playWhenReady)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(29))
+        assertFalse("release" in direct.calls)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertEquals(1, direct.calls.count { it == "release" })
+    }
+
+    @Test
     fun `stop with play intent uses the thirty second DAC release deadline`() {
         reachDirectActive()
         player.stop()
@@ -1837,6 +1891,27 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `a live USB transfer failure is not labelled as queue restoration`() {
+        reachDirectActive()
+        ReflectionHelpers.setField(coordinator, "configurationOrigin", UsbOutputFailureOrigin.QUEUE_RESTORE)
+        checkNotNull(direct.listener).onFailed(DirectUsbFailure(DirectUsbFailure.Reason.USB_TRANSFER_FAILED, "transfer"))
+        idle()
+        assertEquals(UsbOutputPhase.FAILED, status().phase)
+        assertEquals(UsbOutputFailureOrigin.ROUTE_CHANGE, status().failureOrigin)
+    }
+
+    @Test
+    fun `a policy refusal of the next item names and selects that item`() {
+        reachDirectActive(listOf(mediaItem(mediaId = "a"), mediaItem(mediaId = "b", sampleRateHz = 352_800)))
+        val next = player.currentTimeline.getUidOfPeriod(1)
+        checkNotNull(direct.listener).onFailed(DirectUsbFailure(DirectUsbFailure.Reason.SAMPLE_RATE_UNSUPPORTED, "352800 Hz"), null, periodUid = next)
+        idle()
+        assertEquals("b", player.currentMediaItem?.mediaId)
+        assertStatus(UsbOutputPhase.FAILED, "direct_usb.rate_unsupported")
+        assertEquals(1, published.count { it.phase == UsbOutputPhase.FAILED })
+    }
+
+    @Test
     fun `a first buffer error is applied after the route posts output creation`() {
         reachDirectActive()
         val period = player.currentTimeline.getUidOfPeriod(player.currentPeriodIndex)
@@ -1862,6 +1937,18 @@ class UsbOutputCoordinatorTest {
         releases.complete(RELEASED)
         assertFalse(releases.pending)
         assertEquals(listOf(RELEASED), results)
+    }
+
+    @Test
+    fun `closing during a system handoff leaves no pending phase`() {
+        reachDirectActive()
+        direct.deferTakeover = true
+        coordinator.requestMode(UsbOutputMode.SYSTEM)
+        checkNotNull(direct.pendingRelease)
+        coordinator.close()
+        idle()
+        assertEquals(UsbOutputMode.SYSTEM, status().mode)
+        assertStatus(UsbOutputPhase.SYSTEM, "system_audio_route")
     }
 
     @Test
@@ -3278,6 +3365,38 @@ class UsbOutputCoordinatorTest {
             assertStatus(UsbOutputPhase.FAILED, "direct_usb.usb_permission_revoked")
             assertEquals(1, InspectionConnectionShadow.closes)
             assertFalse(player.playWhenReady)
+        }
+    }
+
+    @Test
+    @Config(shadows = [InspectionConnectionShadow::class])
+    fun `an unexpected probe failure still answers and lets release finish`() {
+        attachUsbHardware("/dev/bus/usb/001/002", vendorId = 0x1234, productId = 0x5678, configurationIds = listOf(1))
+        val memory = PreferencesDirectUsbVolumeMemory(context)
+        assertTrue(memory.confirmIntroduction())
+        val control = Executors.newSingleThreadScheduledExecutor()
+        InspectionConnectionShadow.worker = control.submit<Thread> { Thread.currentThread() }.get(5, TimeUnit.SECONDS)
+        InspectionConnectionShadow.closes = 0
+        InspectionConnectionShadow.configurationReads = 0
+        InspectionConnectionShadow.descriptors = inspectionDescriptors(false)
+        var speedQueries = 0
+        val route = AndroidDirectUsbRoute(context, PreferencesTakeoverMarkerStore(context), DirectUsbVolumeControl(), memory, control) {
+            speedQueries++
+            throw IllegalArgumentException("probe defect")
+        }
+        try {
+            var decision: Result<DirectUsbInspection>? = null
+            route.inspect(SourcePcmFormat(48_000, 16, 2), { true }) { decision = it }
+            repeat(4) { control.submit {}.get(5, TimeUnit.SECONDS); idle() }
+            assertEquals("bus speed must have been queried", 1, speedQueries)
+            var released = false
+            route.release { released = true }
+            repeat(4) { control.submit {}.get(5, TimeUnit.SECONDS); idle() }
+            assertTrue(decision?.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(released)
+            assertEquals(1, InspectionConnectionShadow.closes)
+        } finally {
+            route.close(); control.shutdown(); control.awaitTermination(5, TimeUnit.SECONDS)
         }
     }
 
