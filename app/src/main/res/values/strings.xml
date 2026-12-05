@@ -38,7 +38,7 @@
     <string name="library_full_scan_needs_permission">All files access needs to be allowed again.</string>
     <string name="library_full_scan_needs_storage_permission">Storage access needs to be allowed again.</string>
     <string name="library_full_scan_remove_title">Remove these songs?</string>
-    <string name="library_full_scan_remove_body">Vesqen will remove the songs found by the GitHub version\'s scan from its library, along with their favorites, play counts, places in playlists and imported lyrics. Songs the system media library still lists stay. The files remain on your phone.</string>
+    <string name="library_full_scan_remove_body">Vesqen will remove the songs found by Scan all storage from its library, along with their favorites, play counts, places in playlists and imported lyrics. Songs the system media library still lists stay. The files remain on your phone.</string>
     <plurals name="library_full_scan_play_unavailable">
         <item quantity="one">The track found by the GitHub version\'s scan cannot be opened in this version. Adding its folder restores it.</item>
         <item quantity="other">The %1$d tracks found by the GitHub version\'s scan cannot be opened in this version. Adding their folders restores them.</item>
@@ -74,8 +74,8 @@
     <string name="settings_system_output">System output</string>
     <string name="settings_system_output_body">Plays through Android’s normal playback path. The system may mix and resample the audio, and the phone’s volume controls work as usual.</string>
     <string name="settings_strict_usb_output">Strict USB output</string>
-    <string name="settings_strict_usb_output_body">Uses Android’s strict output on compatible USB DACs. Tracks that can still play continue with an explanation in Now and Chain.</string>
-    <string name="settings_strict_usb_output_body_direct">Uses Android’s strict output where available, or sends PCM directly to the DAC. Tracks that need conversion are marked. If the DAC cannot carry a format, playback pauses at that track.</string>
+    <string name="settings_strict_usb_output_body">Uses Android’s official bit-perfect path on compatible USB DACs. Tracks that cannot play strictly but can continue are marked with the reason in Now and Chain.</string>
+    <string name="settings_strict_usb_output_body_direct">Uses Android’s official bit-perfect path where available, or sends PCM directly to the DAC. Lossy tracks and tracks that need conversion are marked. Playback pauses at a format the DAC does not support.</string>
     <string name="settings_strict_usb_waiting">When playback starts, Vesqen checks whether this phone and the USB DAC support strict output.</string>
     <string name="settings_strict_usb_platform_unavailable">This phone runs Android %1$s (API %2$d), which has no official bit-perfect interface. Tap for details.</string>
     <string name="strict_usb_unavailable_title">Strict USB output unavailable</string>
@@ -190,7 +190,7 @@
     <string name="full_scan_intro_body_legacy">When this is on, Vesqen looks for music in phone storage, on memory cards and on USB drives, so you do not need to add folders one by one.\n\nThis uses Android\'s storage permission; if it has not been allowed yet, Android asks when you turn this on. Vesqen reads only supported audio files, plus cover images and same-name lyrics files (.lrc) in the same folder, and it does not change, move or delete any file. It skips the Android folder, the ringtone, notification, alarm and recording folders, hidden folders and folders that contain a .nomedia file. What the scan finds stays on this phone.\n\nYou can turn this off here at any time.</string>
     <string name="full_scan_turn_on">Turn on</string>
     <string name="full_scan_off_title">Turn off storage scanning</string>
-    <string name="full_scan_off_body">Keep the records to hide songs found only by this scan. Their favorites, play counts and playlist positions return when scanning is turned on again. You can also remove the records. Storage permission can be revoked in system settings.</string>
+    <string name="full_scan_off_body">If you keep the records, songs found only by this scan are hidden. When you turn scanning on again, they return with their favorites, play counts and playlist positions. You can also remove the records. Storage permission can be revoked in system settings.</string>
     <string name="full_scan_keep_records">Keep records</string>
     <string name="full_scan_turn_off">Turn off</string>
     <string name="full_scan_settings_unavailable">System settings could not be opened.</string>
@@ -423,7 +423,7 @@
     <string name="cancel">Cancel</string>
     <string name="delete_playlist">Delete playlist</string>
     <string name="remove_folder_confirm_title">Remove this folder?</string>
-    <string name="remove_folder_confirm_body">Vesqen will remove the songs in “%1$s” from its library, along with their favorites, play counts, places in playlists and imported lyrics. The files remain on your phone. Adding the folder again does not restore them.</string>
+    <string name="remove_folder_confirm_body">Vesqen will remove the songs in “%1$s” from its library, along with their favorites, play counts, places in playlists and imported lyrics. Songs that another library source can still find stay, with their records unchanged. The files remain on your phone. Adding the folder again does not restore removed records.</string>
     <string name="delete_playlist_confirm_title">Delete “%1$s”?</string>
     <string name="delete_playlist_confirm_body">The songs stay in your library.</string>
     <string name="edit_playlist">Edit playlist</string>
@@ -1197,7 +1197,7 @@
     <string name="usb_quality_dsd">Converted DSD output. Playback is not bit-perfect.</string>
     <string name="usb_quality_trial">Your trial ended. Playback is using System output.</string>
     <string name="usb_pause_for_quality">Pause when strict output is unavailable</string>
-    <string name="usb_pause_for_quality_body">Pause for tracks that require conversion or when the strict output trial ends.</string>
+    <string name="usb_pause_for_quality_body">Pause for lossy tracks, tracks that need conversion, or when the strict output trial ends.</string>
     <string name="usb_skip_incompatible">Skip this track</string>
     <string name="usb_pause_notification">Strict USB output paused. Open Vesqen for details.</string>
 </resources>
