@@ -565,16 +565,25 @@ void testADeviceGoneFromReapIsReportedAndItsUrbsStillComeBack() {
 }
 
 void testAFailedSubmitEndsTheStreamAndReclaimsTheRest() {
-    FakeTransport transport;
-    transport.hold = true;
-    transport.submitsLeftBeforeError = 2;
-    StreamEngine engine(config44k(), transport);
-    CHECK(engine.start());
-    CHECK(waitUntil([&] { return stat(engine, kStatFailure) == kFailureSubmit; }));
-    CHECK_EQ(stat(engine, kStatFailureErrno), ENOSPC);
-    CHECK(engine.stop(2000));
-    CHECK_EQ(transport.discards, 2);
-    CHECK_EQ(stat(engine, kStatUrbsCompleted), 2);
+    for (int acceptedUrbs : {0, 2}) {
+        FakeTransport transport;
+        transport.hold = true;
+        transport.submitsLeftBeforeError = acceptedUrbs;
+        StreamEngine engine(config44k(), transport);
+        const auto input = pattern(1200, 4);
+        writeAll(engine, input);
+        engine.setRunning(0, true);
+        CHECK(engine.start());
+        CHECK(waitUntil([&] { return stat(engine, kStatFailure) == kFailureSubmit; }));
+        CHECK_EQ(stat(engine, kStatFailureErrno), ENOSPC);
+        CHECK(engine.stop(2000));
+        CHECK_EQ(transport.discards, acceptedUrbs);
+        CHECK_EQ(stat(engine, kStatUrbsCompleted), acceptedUrbs);
+
+        int64_t submittedFrames = 0;
+        for (const CapturedPacket& packet : transport.captured) submittedFrames += packet.mediaFrames;
+        CHECK_EQ(stat(engine, kStatMediaFramesSubmitted), submittedFrames);
+    }
 }
 
 void testPartialFramesAreRefused() {
