@@ -244,7 +244,11 @@ private fun readDffProperty(body: ByteArray): DffProperty? {
     while (sub + 12 <= body.size) {
         val subSize = body.be64(sub + 4)
         val subBody = sub + 12
-        val padded = dffPaddedSize(subSize, (body.size - subBody).toLong()) ?: return null
+        val available = (body.size - subBody).toLong()
+        // Some writers use only the enclosing PROP pad when the final payload is complete.
+        val padded = dffPaddedSize(subSize, available)
+            ?: subSize.takeIf { it == available && it % 2L == 1L }
+            ?: return null
         when (String(body, sub, 4, Charsets.US_ASCII)) {
             "FS  " -> if (subSize >= 4) rate = body.be32(subBody)
             "CHNL" -> if (subSize >= 2) {

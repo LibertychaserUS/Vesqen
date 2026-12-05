@@ -253,6 +253,30 @@ class DsdExtractorTest {
         assertEquals(SAMPLES, info.samplesPerChannel)
     }
 
+    @Test
+    fun `a complete final odd DFF property plays with only the enclosing chunk pad`() {
+        val body = byteArrayOf(1, 2, 3)
+        val standard = Be().chunk("TEST", body).bytes()
+        // The outer PROP writer still aligns the next top-level chunk.
+        val missingInnerPad = Be().ascii("TEST").u64(body.size.toLong()).raw(body).bytes()
+        val tracks = listOf("SLFT" to ones(), "SRGT" to zeros())
+        val expected = extract(dffOf(tracks, propertyTail = standard)).pcm
+
+        assertArrayEquals(expected, extract(dffOf(tracks, propertyTail = missingInnerPad)).pcm, 0f)
+    }
+
+    @Test
+    fun `a DFF property declaring missing payload or followed by a partial header is rejected`() {
+        val incomplete = Be().ascii("TEST").u64(5).raw(byteArrayOf(1, 2, 3)).bytes()
+        val shortHeader = Be().chunk("TEST", byteArrayOf(1, 2)).ascii("x").bytes()
+        val tracks = listOf("SLFT" to ones(), "SRGT" to zeros())
+
+        for (tail in listOf(incomplete, shortHeader)) {
+            val file = dffOf(tracks, propertyTail = tail)
+            assertEquals(DsdHeaderResult.Unreadable, parseDsdHeader(file, file.size.toLong()))
+        }
+    }
+
     /** A chunk that claims more than the whole file is damage, whichever reader meets it. */
     @Test
     fun `a DFF chunk larger than the file is a damaged file`() {
@@ -574,6 +598,7 @@ class DsdExtractorTest {
             rate: Int = DSD64,
             compression: String = "DSD ",
             before: List<Pair<String, ByteArray>> = emptyList(),
+            propertyTail: ByteArray = byteArrayOf(),
         ): ByteArray {
             val frames = channels.first().second.size
             val interleaved = ByteArray(frames * channels.size) { index -> channels[index % channels.size].second[index / channels.size] }
@@ -584,6 +609,7 @@ class DsdExtractorTest {
                 .chunk("FS  ", Be().u32(rate.toLong()).bytes())
                 .chunk("CHNL", chnl)
                 .chunk("CMPR", cmprBody)
+                .raw(propertyTail)
                 .bytes()
             val dataId = if (compression == "DSD ") "DSD " else "DST "
             val form = Be().ascii("DSD ")
