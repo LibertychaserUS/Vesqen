@@ -145,6 +145,60 @@ class LyricsStoreTest {
     }
 
     @Test
+    fun restartRollsBackAnImportCopyOrMoveWithoutGivingTheOtherTrackLyrics() {
+        for (move in listOf(false, true)) {
+            val source = if (move) LyricsStore(directory) { _, _ -> throw IOException("full") } else store
+            source.import(10, SAMPLE.utf8(), 0)
+            source.prepareMerge(10, 20)
+            val reopened = LyricsStore(directory)
+            reopened.load()
+            reopened.recoverMerges { it == 10L || it == 20L }
+
+            assertArrayEquals(SAMPLE.utf8(), reopened.read(10))
+            assertNull(reopened.read(20))
+            assertEquals(setOf(10L), reopened.importedLyrics.value.trackIds)
+            reopened.remove(10)
+        }
+    }
+
+    @Test
+    fun restartCompletesAChainWithoutReplacingTheFinalSurvivorsOwnImport() {
+        store.import(10, SAMPLE.utf8(), 0)
+        store.import(30, "[00:01.00]survivor".utf8(), 0)
+        store.prepareMerge(10, 20)
+        store.prepareMerge(20, 30)
+
+        val reopened = LyricsStore(directory)
+        reopened.load()
+        reopened.recoverMerges { it == 30L }
+        reopened.recoverMerges { it == 30L }
+        assertEquals(setOf(30L), reopened.importedLyrics.value.trackIds)
+        assertArrayEquals("[00:01.00]survivor".utf8(), reopened.read(30))
+        assertEquals(listOf("30.lrc"), directory.listFiles()!!.map { it.name })
+    }
+
+    @Test
+    fun anImportAwaitingRollbackSurvivesTheSweepAndRefusesNewWritesUntilRecovery() {
+        store.import(10, SAMPLE.utf8(), 0)
+        store.prepareMerge(10, 20)
+        val original = directory.resolve("10.lrc")
+        val offline = directory.resolve("offline")
+        assertTrue(original.renameTo(offline))
+        assertTrue(directory.resolve("20.lrc").delete())
+        store.mergeRolledBack(10, 20)
+
+        assertTrue(offline.renameTo(original))
+        store.sweep(CatalogTrackIds(setOf(20), 20), 0)
+        assertEquals(LyricsImportResult.FAILED, store.import(20, "new".utf8(), 0))
+        org.junit.Assert.assertThrows(IOException::class.java) { store.remove(10) }
+        val reopened = LyricsStore(directory)
+        reopened.recoverMerges { it == 10L || it == 20L }
+        assertArrayEquals(SAMPLE.utf8(), reopened.read(10))
+        assertNull(reopened.read(20))
+        assertEquals(LyricsImportResult.IMPORTED, reopened.import(20, "new".utf8(), 0))
+    }
+
+    @Test
     fun storedFilesLeaveNoTemporaryFileBehind() {
         store.import(7, SAMPLE.utf8(), 0)
         store.prepareMerge(from = 7, into = 8)

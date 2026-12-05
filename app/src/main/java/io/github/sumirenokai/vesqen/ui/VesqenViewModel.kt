@@ -427,6 +427,8 @@ class VesqenViewModel(application: Application) : AndroidViewModel(application) 
                         if (contentUri != null) lyricsStore.remove(trackId, generation)
                     }
                 }
+            } catch (_: java.io.IOException) {
+                updateLibrary { it.copy(catalogMutationFailed = true) }
             } catch (_: SQLiteException) {
                 if (!catalogRebuiltSince(rebuildsBefore)) updateLibrary { it.copy(catalogMutationFailed = true) }
             } catch (failure: IllegalStateException) {
