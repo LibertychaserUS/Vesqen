@@ -838,15 +838,17 @@ class PlaybackController(
                         tracksById[queuedItem.mediaId] = updatedTrack
                         val updatedFingerprint = updatedTrack.productionPlaybackMediaFingerprint()
                         if (queuedItem.matches(updatedFingerprint)) return@let null
-                        // The playing item keeps its open source when its file was renamed or moved
-                        // (#164): replacing it would stop playback. A later sync updates it.
-                        if (index == currentIndex && queuedItem.localConfiguration?.uri?.toString() != updatedTrack.contentUri) {
-                            return@let null
-                        }
-                        updatedTrack.toPlaybackMediaItem(
+                        val replacement = updatedTrack.toPlaybackMediaItem(
                             occurrenceId = queuedItem.mediaMetadata.extras?.getString(PLAYBACK_OCCURRENCE_EXTRA)
                                 ?: java.util.UUID.randomUUID().toString(),
                         )
+                            .buildUpon().setCustomCacheKey(queuedItem.localConfiguration?.customCacheKey).build()
+                        // A local handoff keeps its media period. Other source changes still wait
+                        // until this entry is no longer current (#164).
+                        if (index == currentIndex && queuedItem.localConfiguration?.uri != replacement.localConfiguration?.uri &&
+                            (queuedItem.handoffUri() == null || replacement.handoffUri() == null)
+                        ) return@let null
+                        replacement
                     }
                 }
                 // Replacements keep their entries and their places in the play order (PlayOrder).

@@ -24,7 +24,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -370,7 +369,7 @@ class PlaybackService : MediaSessionService() {
             .setTransferListener(telemetry.transferListener)
         // #249: every DSD stream reads the Audio output page's settings when its file opens.
         val dsdConversion = (application as VesqenApplication).dsdConversion
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, VesqenExtractorsFactory(dsdConversion::conversion))
+        val mediaSourceFactory = PlaybackMediaSourceFactory(dataSourceFactory, VesqenExtractorsFactory(dsdConversion::conversion))
         val outputStateRepository = (application as VesqenApplication).usbOutputStateRepository
         // M7-4: off in release builds until 2.0.0-beta.1 (`vesqen.directUsb`).
         val directRoute = if (BuildConfig.DIRECT_USB_ENABLED) {
