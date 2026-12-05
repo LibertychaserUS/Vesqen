@@ -36,7 +36,7 @@
     <string name="library_full_scan_needs_permission">需要重新允許所有檔案存取。</string>
     <string name="library_full_scan_needs_storage_permission">需要重新允許儲存空間存取權限。</string>
     <string name="library_full_scan_remove_title">移除這些曲目？</string>
-    <string name="library_full_scan_remove_body">Vesqen 將從音樂庫中移除 GitHub 版掃描找到的曲目，以及它們的收藏、播放次數、在播放清單中的位置和匯入的歌詞。系統媒體庫仍能讀取的歌曲會保留。手機上的檔案不會被刪除。</string>
+    <string name="library_full_scan_remove_body">Vesqen 將從音樂庫中移除「掃描整個儲存空間」找到的曲目，以及它們的收藏、播放次數、在播放清單中的位置和匯入的歌詞。系統媒體庫仍能讀取的歌曲會保留。手機上的檔案不會被刪除。</string>
     <plurals name="library_full_scan_play_unavailable">
         <item quantity="other">GitHub 版掃描找到的 %1$d 首曲目在此版本中無法存取。加入它們所在的資料夾即可恢復。</item>
     </plurals>
@@ -71,8 +71,8 @@
     <string name="settings_system_output">系統輸出</string>
     <string name="settings_system_output_body">依 Android 的一般方式播放。系統可能混音、重新取樣，手機音量照常可調。</string>
     <string name="settings_strict_usb_output">嚴格 USB 輸出</string>
-    <string name="settings_strict_usb_output_body">透過 Android 官方通道輸出至相容的 USB DAC。能繼續播放的曲目會在播放頁和鏈路頁標示原因。</string>
-    <string name="settings_strict_usb_output_body_direct">優先使用 Android 官方通道，也可由 Vesqen 將 PCM 直接送往 DAC。需要轉換的曲目會有說明。遇到 DAC 無法承載的格式時，在該曲暫停。</string>
+    <string name="settings_strict_usb_output_body">透過 Android 官方通道輸出至相容的 USB DAC。無法嚴格輸出但可以繼續播放的曲目，會在播放頁和鏈路頁註明原因。</string>
+    <string name="settings_strict_usb_output_body_direct">優先使用 Android 官方通道，也可由 Vesqen 將 PCM 直接送往 DAC。有損或需要轉換的曲目會註明。播放到 DAC 不支援的格式時暫停。</string>
     <string name="settings_strict_usb_waiting">開始播放時，Vesqen 會檢查這支手機和 USB DAC 能否嚴格輸出。</string>
     <string name="settings_strict_usb_platform_unavailable">這支手機執行 Android %1$s（API %2$d），系統沒有提供官方通道。輕觸查看原因。</string>
     <string name="strict_usb_unavailable_title">無法使用嚴格 USB</string>
@@ -416,7 +416,7 @@
     <string name="cancel">取消</string>
     <string name="delete_playlist">刪除播放清單</string>
     <string name="remove_folder_confirm_title">移除這個資料夾？</string>
-    <string name="remove_folder_confirm_body">Vesqen 將從音樂庫中移除「%1$s」裡的歌曲，以及它們的收藏、播放次數、在播放清單中的位置和匯入的歌詞。手機上的檔案不會被刪除。重新加入此資料夾也無法復原這些記錄。</string>
+    <string name="remove_folder_confirm_body">Vesqen 將從音樂庫中移除「%1$s」裡的歌曲，以及它們的收藏、播放次數、在播放清單中的位置和匯入的歌詞。其他音樂庫來源仍能找到的歌曲會保留，記錄不變。手機上的檔案不會被刪除。重新加入此資料夾也無法復原已移除的記錄。</string>
     <string name="delete_playlist_confirm_title">刪除播放清單「%1$s」？</string>
     <string name="delete_playlist_confirm_body">清單裡的歌曲仍會留在音樂庫中。</string>
     <string name="edit_playlist">編輯播放清單</string>
@@ -1165,7 +1165,7 @@
     <string name="usb_quality_dsd">DSD 轉換輸出，非 bit-perfect。</string>
     <string name="usb_quality_trial">試用已結束，正在使用系統輸出。</string>
     <string name="usb_pause_for_quality">無法嚴格輸出時暫停</string>
-    <string name="usb_pause_for_quality_body">曲目需要轉換或嚴格輸出試用結束時暫停播放。</string>
+    <string name="usb_pause_for_quality_body">遇到有損曲目、需要轉換的曲目，或嚴格輸出試用結束時，暫停播放。</string>
     <string name="usb_skip_incompatible">跳過這首</string>
     <string name="usb_pause_notification">嚴格 USB 輸出已暫停。開啟 Vesqen 查看原因。</string>
 </resources>

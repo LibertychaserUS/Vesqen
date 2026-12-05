@@ -36,7 +36,7 @@
     <string name="library_full_scan_needs_permission">すべてのファイルへのアクセスを再度許可する必要があります。</string>
     <string name="library_full_scan_needs_storage_permission">ストレージへのアクセスを再度許可する必要があります。</string>
     <string name="library_full_scan_remove_title">これらの曲を削除しますか？</string>
-    <string name="library_full_scan_remove_body">GitHub 版のスキャンで見つかった曲を、お気に入り、再生回数、プレイリスト内の位置、インポートした歌詞とともにライブラリから削除します。システムのメディアライブラリにある曲は残ります。スマートフォン上のファイルは削除されません。</string>
+    <string name="library_full_scan_remove_body">「ストレージ全体をスキャン」で見つかった曲を、お気に入り、再生回数、プレイリスト内の位置、インポートした歌詞とともにライブラリから削除します。システムのメディアライブラリにある曲は残ります。スマートフォン上のファイルは削除されません。</string>
     <plurals name="library_full_scan_play_unavailable">
         <item quantity="other">GitHub 版のスキャンで見つかった %1$d 曲は、このバージョンでは開けません。曲のあるフォルダを追加すると元に戻ります。</item>
     </plurals>
@@ -71,8 +71,8 @@
     <string name="settings_system_output">システム出力</string>
     <string name="settings_system_output_body">Android の通常の再生経路を使います。システム側でミキシングやリサンプリングが行われることがあり、端末の音量も通常どおり調節できます。</string>
     <string name="settings_strict_usb_output">厳格 USB 出力</string>
-    <string name="settings_strict_usb_output_body">対応する USB DAC に Android の公式経路で出力します。再生を続けられる曲は、再生画面と再生経路に理由を表示します。</string>
-    <string name="settings_strict_usb_output_body_direct">対応端末では Android の公式経路を使い、それ以外は PCM を DAC に直接出力します。変換が必要な曲には説明が表示されます。DAC が形式に対応していない曲では一時停止します。</string>
+    <string name="settings_strict_usb_output_body">対応する USB DAC に Android の公式経路で出力します。厳格出力できなくても再生を続けられる曲は、再生画面と再生経路に理由を表示します。</string>
+    <string name="settings_strict_usb_output_body_direct">対応端末では Android の公式経路を使い、それ以外は PCM を DAC に直接出力します。非可逆の曲や変換が必要な曲には説明を表示します。DAC が対応していない形式の曲では一時停止します。</string>
     <string name="settings_strict_usb_waiting">再生を始めるときに、このスマートフォンと USB DAC が厳格出力に対応しているかを Vesqen が確認します。</string>
     <string name="settings_strict_usb_platform_unavailable">このスマートフォンの Android %1$s（API %2$d）には、公式の bit-perfect 出力機能がありません。タップすると詳しい理由を表示します。</string>
     <string name="strict_usb_unavailable_title">厳格 USB は使用できません</string>
@@ -371,7 +371,7 @@
     <string name="chain_strict_failed_title">再生を停止しました</string>
     <string name="chain_strict_failed_body">%1$s システム出力に切り替えるか、対応する DAC を使用してください。</string>
     <string name="player_output_mode">出力モード</string>
-    <string name="player_output_mode_body">システム出力または厳密な USB 出力を選びます。曲の実際の出力状態は再生画面と再生経路に表示されます。</string>
+    <string name="player_output_mode_body">システム出力または厳格 USB 出力を選びます。曲の実際の出力状態は再生画面と再生経路に表示されます。</string>
     <string name="player_output_done">完了</string>
     <string name="player_strict_failure_body">%1$s\n\n対応する DAC を使うか、システム出力に切り替えてください。</string>
     <string name="player_strict_failure_dsd_body">%1$s\n\nシステム出力に切り替えると、変換した曲を再生できます。</string>
@@ -416,7 +416,7 @@
     <string name="cancel">キャンセル</string>
     <string name="delete_playlist">プレイリストを削除</string>
     <string name="remove_folder_confirm_title">このフォルダの登録を解除しますか？</string>
-    <string name="remove_folder_confirm_body">「%1$s」の曲を Vesqen のライブラリから削除し、お気に入り、再生回数、プレイリスト内の位置、インポートした歌詞も削除します。スマートフォン上のファイルは削除されません。フォルダを再度追加しても、これらは復元されません。</string>
+    <string name="remove_folder_confirm_body">「%1$s」の曲を Vesqen のライブラリから削除し、お気に入り、再生回数、プレイリスト内の位置、インポートした歌詞も削除します。他のライブラリソースで見つかる曲は、記録とともに残ります。スマートフォン上のファイルは削除されません。フォルダを再度追加しても、削除した記録は復元されません。</string>
     <string name="delete_playlist_confirm_title">「%1$s」を削除しますか？</string>
     <string name="delete_playlist_confirm_body">プレイリストの曲はライブラリに残ります。</string>
     <string name="edit_playlist">プレイリストを編集</string>
@@ -1164,8 +1164,8 @@
     <string name="usb_quality_lossy">非可逆音源です。デコード済みの PCM はそのまま出力します。</string>
     <string name="usb_quality_dsd">DSD を変換して出力しています。ビットパーフェクトではありません。</string>
     <string name="usb_quality_trial">試用期間が終了したため、システム出力で再生しています。</string>
-    <string name="usb_pause_for_quality">厳密な出力ができないときは一時停止</string>
-    <string name="usb_pause_for_quality_body">曲の変換が必要なとき、または厳密な出力の試用期間が終了したときに一時停止します。</string>
+    <string name="usb_pause_for_quality">厳格出力できないときは一時停止</string>
+    <string name="usb_pause_for_quality_body">非可逆の曲、変換が必要な曲、または厳格出力の試用期間が終了したときに一時停止します。</string>
     <string name="usb_skip_incompatible">この曲をスキップ</string>
-    <string name="usb_pause_notification">厳密な USB 出力を一時停止しました。理由は Vesqen で確認できます。</string>
+    <string name="usb_pause_notification">厳格 USB 出力を一時停止しました。理由は Vesqen で確認できます。</string>
 </resources>
