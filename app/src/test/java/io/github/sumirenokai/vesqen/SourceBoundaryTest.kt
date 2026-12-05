@@ -6,26 +6,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Boundaries the compiler cannot see, checked in the production sources. A source set listed here
- * reaches the Play build or the UI; `src/github` is the only one that ships the self-updater.
+ * Boundaries the compiler cannot see, checked in the production sources. Every source set except the
+ * GitHub flavor's and the tests' reaches a Play build.
  */
 class SourceBoundaryTest {
-    @Test fun `the self-updater and its install permission stay in the GitHub flavor`() {
-        // Google Play rejects REQUEST_INSTALL_PACKAGES for a music player and forbids self-updates.
-        val violations = sources(SHARED_WITH_PLAY).filterValues { text ->
-            INSTALLER_API.containsMatchIn(text) || GITHUB_UPDATER_TYPE.containsMatchIn(text)
-        }.keys
-        assertEquals("Move these to src/github: $violations", emptySet<String>(), violations)
+    @Test fun `GitHub-only features stay out of the source sets the Play build uses`() {
+        val shared = sources(sharedWithPlay())
+        assertTrue("No shared sources found", shared.keys.any { it.startsWith("src/main/") })
+        val violations = GITHUB_ONLY.mapValues { (_, pattern) -> shared.filterValues(pattern::containsMatchIn).keys }
+            .filterValues(Set<String>::isNotEmpty)
+        assertEquals("Move these to src/github: $violations", emptyMap<String, Set<String>>(), violations)
     }
 
-    @Test fun `the UI reads playback and output state through the controller and telemetry`() {
+    @Test fun `UI code imports no Android media, USB or ExoPlayer API`() {
         // Android and player probes stay behind PlaybackTelemetry and PlaybackController, so the UI
         // shows evidence snapshots with their confidence instead of reading the platform itself.
-        val ui = sources(PRODUCTION).filterKeys { "/vesqen/ui/" in it }
+        val ui = sources(sharedWithPlay() + "github").filterKeys { "/vesqen/ui/" in it }
         assertTrue("No UI sources found", ui.isNotEmpty())
-        val violations = ui.filterValues(PLATFORM_PROBE::containsMatchIn).keys
+        val violations = ui.filterValues(PLATFORM_PROBE_IMPORT::containsMatchIn).keys
         assertEquals("Read these through PlaybackTelemetry or PlaybackController: $violations", emptySet<String>(), violations)
     }
+
+    private fun sharedWithPlay(): List<String> = File("src").listFiles().orEmpty()
+        .filter { it.isDirectory && listOf("github", "test", "androidTest").none(it.name::startsWith) }
+        .map(File::getName)
 
     private fun sources(sourceSets: List<String>): Map<String, String> = sourceSets.map { File("src/$it") }
         .filter(File::isDirectory)
@@ -33,19 +37,24 @@ class SourceBoundaryTest {
         .associate { it.invariantSeparatorsPath to it.readText() }
 
     private companion object {
-        val SHARED_WITH_PLAY = listOf("main", "play", "debug", "profile", "deviceTest")
-        val PRODUCTION = SHARED_WITH_PLAY + "github"
-
-        val INSTALLER_API = Regex(
-            """REQUEST_INSTALL_PACKAGES|\bPackageInstaller\b|canRequestPackageInstalls|ACTION_INSTALL_PACKAGE|application/vnd\.android\.package-archive""",
+        /** What Google Play's policies do not allow in the Play build (docs/VERSIONING.md). */
+        val GITHUB_ONLY = mapOf(
+            "self-updater" to Regex(
+                """REQUEST_INSTALL_PACKAGES|\bPackageInstaller\b|canRequestPackageInstalls|ACTION_INSTALL_PACKAGE|""" +
+                    """application/vnd\.android\.package-archive|""" +
+                    """\b(?:class|object|interface)\s+(?:GitHubAppUpdater|GitHubUpdateRuntime|AndroidUpdateInstaller|""" +
+                    """UpdateInstaller|UpdateInstallActivity|HttpsUpdateTransport|UpdateTransport|UpdateManifest)\b""",
+            ),
+            "website activation" to Regex(
+                """\b(?:class|object|interface)\s+(?:ActivationLinkActivity|ActivationCodeVerifier|ActivationCodeBook|ActivationKeys)\b""",
+            ),
+            "support payment link" to Regex("""buymeacoffee\.com"""),
+            "all-files access" to Regex("""<uses-permission[^>]*MANAGE_EXTERNAL_STORAGE|requestLegacyExternalStorage\s*=\s*"true""""),
         )
 
-        /** The GitHub build's updater types; `AppUpdater` and `UpdateRuntime` are the shared seam. */
-        val GITHUB_UPDATER_TYPE = Regex(
-            """\b(?:class|object|interface)\s+(?:GitHubAppUpdater|GitHubUpdateRuntime|AndroidUpdateInstaller|UpdateInstaller|""" +
-                """UpdateInstallActivity|HttpsUpdateTransport|UpdateTransport|UpdateManifest)\b""",
+        val PLATFORM_PROBE_IMPORT = Regex(
+            """^\s*import\s+(?:androidx\.media3\.exoplayer|android\.media|android\.hardware\.usb)\.""",
+            RegexOption.MULTILINE,
         )
-
-        val PLATFORM_PROBE = Regex("""\b(?:androidx\.media3\.exoplayer|android\.media|android\.hardware\.usb)\.""")
     }
 }

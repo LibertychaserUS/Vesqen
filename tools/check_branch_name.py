@@ -12,18 +12,23 @@ import sys
 EXACT = {"master", "develop"}
 PREFIXES = ("feature", "fix", "develop", "hotfix", "release", "docs", "chore", "test", "refactor", "perf",
             "build", "ci", "revert")
+# GitHub's Revert button names its branch revert-<PR>-<original branch>.
+GITHUB_REVERT = re.compile(r"revert-\d+-.+")
 # Matched anywhere in the name: none of these is an ordinary word in this project.
-IDENTITY_SUBSTRINGS = ("claude", "codex", "openai", "chatgpt", "anthropic", "gemini", "copilot")
-# Matched as whole name segments, so "opus" (a codec) or "management" stay allowed. "ai" is not
-# listed: the PRD has optional AI features, and a branch may name one.
-IDENTITY_SEGMENTS = re.compile(r"^(?:agents?|gpt\d*)$")
+IDENTITY_SUBSTRINGS = ("claude", "codex", "openai", "chatgpt", "anthropic", "gemini", "copilot", "deepseek", "qwen",
+                       "llama", "mistral")
+# Matched as whole name segments. "opus" (a codec) and "ai" (the PRD's optional AI features) stay allowed.
+IDENTITY_SEGMENTS = re.compile(r"^(?:agents?|gpt[0-9a-z]*|sonnet|haiku|fable)$")
+# The User-Agent header is a product topic (usage pings, device reports, update checks).
+NOT_AN_IDENTITY = re.compile(r"user-agent")
 
 
 def problems(name):
     found = []
-    if name not in EXACT and not re.fullmatch(rf"(?:{'|'.join(PREFIXES)})/[a-z0-9][a-z0-9._/-]*", name):
+    prefixed = re.fullmatch(rf"(?:{'|'.join(PREFIXES)})/[a-z0-9][a-z0-9._/-]*", name)
+    if name not in EXACT and not prefixed and not GITHUB_REVERT.fullmatch(name):
         found.append(f"use one of the prefixes {', '.join(p + '/' for p in PREFIXES)} and lowercase words")
-    lowered = name.lower()
+    lowered = NOT_AN_IDENTITY.sub("", name.lower())
     identities = [word for word in IDENTITY_SUBSTRINGS if word in lowered]
     identities += [segment for segment in re.split(r"[/._-]", lowered) if IDENTITY_SEGMENTS.match(segment)]
     if identities:
