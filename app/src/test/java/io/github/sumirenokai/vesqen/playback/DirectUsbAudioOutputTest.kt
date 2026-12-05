@@ -77,6 +77,33 @@ class DirectUsbAudioOutputTest {
         assertTrue(output.write(pcm(1), 1, 0))
     }
 
+    @Test fun `separate short delivery gaps and clock drift do not accumulate into a stall`() {
+        val handle = FakeHandle()
+        val gaps = mutableListOf<Long>()
+        val listener = object : DirectUsbAudioOutput.PlaybackListener {
+            override fun onActiveChanged(active: Boolean) = Unit
+            override fun onFailed(failure: DirectUsbFailure) = throw AssertionError(failure)
+            override fun onOutputInterrupted(durationMs: Long) { gaps += durationMs }
+        }
+        val output = DirectUsbAudioOutput(plan, UsbPcmEncoding.INT16, 16, handle, listenerFactory = { listener })
+        output.play()
+        output.write(pcm(prefillFrames), 1, 0)
+        fun sample(ms: Long, frames: Long) {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(ms))
+            handle.delivered += frames
+            output.positionUs
+        }
+        repeat(6) {
+            sample(100, 0)
+            sample(100, 4800)
+        }
+        repeat(150) { sample(1_000, 47_800) }
+
+        assertTrue(gaps.toString(), gaps.isEmpty())
+        sample(520, 0)
+        assertEquals(listOf(520L), gaps)
+    }
+
     /** One output's handle as the session gives it; whether its epoch is acknowledged is up to the test. */
     private class FakeHandle(private val acceptAtMost: () -> Int = { Int.MAX_VALUE }) : UsbOutputHandle {
         override val epoch = 0L

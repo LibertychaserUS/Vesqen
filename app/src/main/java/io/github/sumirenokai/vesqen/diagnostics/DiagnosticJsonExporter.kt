@@ -244,6 +244,7 @@ object DiagnosticJsonExporter {
             number("occurredAtEpochMs", event.occurredAtEpochMs)
             number("occurredAtElapsedRealtimeMs", event.occurredAtElapsedRealtimeMs)
             string("code", event.code)
+            event.interruptionDurationMs?.let { number("interruptionDurationMs", it) }
             nullableString("playbackSession", aliases.alias(event.playbackSessionId))
             arrayField("relatedMetricIds", event.relatedMetricIds.sortedBy { it.value }) { id ->
                 stringValue(id.value)

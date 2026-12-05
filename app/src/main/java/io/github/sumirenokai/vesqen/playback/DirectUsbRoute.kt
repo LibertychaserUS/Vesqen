@@ -214,6 +214,9 @@ internal interface DirectUsbRoute {
          */
         fun onOutputOpened(periodUid: Any, output: Any = periodUid, follows: Any? = null) = Unit
 
+        /** The renderer supplied non-unity gain to the direct output. Any thread. */
+        fun onOutputVolumeIgnored() = Unit
+
         /** Main thread: media delivery, pause and retirement, bound to the output that observed them. */
         fun onOutputActive(periodUid: Any, output: Any = periodUid, active: Boolean) = Unit
 
@@ -338,7 +341,6 @@ internal class AndroidDirectUsbRoute(
     private val volumes: DirectUsbVolumeControl,
     private val volumeMemory: DirectUsbVolumeMemory,
     private val control: ScheduledExecutorService = sharedControl,
-    private val onDuckIgnored: () -> Unit = {},
     private val onOutputInterrupted: (Long) -> Unit = {},
     private val busSpeed: (Int) -> UsbStreamEngine.SpeedQuery = { UsbStreamEngine.busSpeed(it) },
 ) : DirectUsbRoute {
@@ -788,7 +790,7 @@ internal class AndroidDirectUsbRoute(
                         val outputs = DirectUsbAudioOutputProvider(
                             target.initialPlan,
                             openOutput = next::openOutput,
-                            onVolumeIgnored = { if (session === next) onDuckIgnored() },
+                            onVolumeIgnored = { if (session === next) listener?.onOutputVolumeIgnored() },
                             openPlannedOutput = next::openOutput,
                             planForSource = { source -> target.planForSource(source, next) },
                             source = { configuringSource },

@@ -318,6 +318,20 @@ class DiagnosticJsonExporterTest {
         audioInterfaces = listOf(UsbAudioInterfaceReading(interfaceClass, 2, 0)),
     )
 
+    @Test fun `local diagnostic events include the observed USB interruption duration`() {
+        val event = TelemetryEvent(
+            sequence = 1,
+            kind = TelemetryEventKind.ROUTE_CHANGED,
+            severity = TelemetryEventSeverity.INFO,
+            occurredAtEpochMs = 2000,
+            code = "usb.output_interrupted",
+            interruptionDurationMs = 521,
+        )
+        val encoder = DiagnosticJsonFragmentEncoder()
+        assertTrue(encoder.event(event).contains("\"interruptionDurationMs\":521"))
+        assertFalse(encoder.event(event.copy(interruptionDurationMs = null)).contains("interruptionDurationMs"))
+    }
+
     private fun recording(snapshot: TelemetrySnapshot, event: TelemetryEvent) = DiagnosticRecording(
         id = "recording-test",
         startedAt = DiagnosticTimestamp(epochMs = 1_000, elapsedRealtimeMs = 100),
