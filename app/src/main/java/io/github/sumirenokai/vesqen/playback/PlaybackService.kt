@@ -93,8 +93,8 @@ class PlaybackService : MediaSessionService() {
             // A strict failure or consent prompt stops this Play without sound, ending any media
             // button start's foreground obligation too.
             if (status.stopsRequestedPlayback()) {
-                // An output refusal can pause without raising PlayerError. Do not retain its gate.
-                if (status == (application as VesqenApplication).usbOutputStateRepository.snapshot()) {
+                // A strict failure can stop playback without raising PlayerError.
+                if (status.failure != null && status == app.usbOutputStateRepository.snapshot()) {
                     sleepTimer?.apply(SleepTimerRequest.Cancel)
                 }
                 endMediaButtonStartWithoutPlayback()
