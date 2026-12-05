@@ -156,3 +156,19 @@ test('overlapping issuers never publish the same serial range', async t => {
   assert.deepEqual(serials.sort((a, b) => a - b), Array.from({length:serials.length}, (_, index) => index + 1));
   assert.equal(JSON.parse(readFileSync(ledger, 'utf8')).keys['1'].lastSerial, serials.length);
 });
+
+test('pool import rejects a key or serial that disagrees with the issued code', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'vesqen-pool-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const csv = join(dir, 'codes.csv');
+  const output = join(dir, 'pool.sql');
+  for (const [keyId, serial] of [[8, 1], [7, 2]]) {
+    writeFileSync(csv, `serial,code\n${serial},${VECTOR.code}\n`);
+    const result = spawnSync(process.execPath, [
+      script, 'pool-sql', '--key-id', String(keyId), '--codes', csv, '--out', output,
+    ], {encoding:'utf8'});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /identity mismatch/);
+    assert.equal(existsSync(output), false);
+  }
+});
