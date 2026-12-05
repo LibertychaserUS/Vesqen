@@ -73,6 +73,7 @@ class PlaybackService : MediaSessionService() {
     private var problemGuard: PlaybackProblemGuard? = null
     private var sleepTimer: PlaybackSleepTimer? = null
     private var notificationProvider: DefaultMediaNotificationProvider? = null
+    private val problemNotification = PlaybackProblemNotification(this)
     /** Opened on the first playback resumption; the UI keeps its own catalog. */
     private var resumptionCatalog: AndroidLibraryCatalog? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -104,7 +105,13 @@ class PlaybackService : MediaSessionService() {
         // Read after the batch: a listener after this one may pause inside it (#344), and the
         // batch still reports the Play it reversed.
         override fun onEvents(player: Player, events: Player.Events) {
-            if (player.isPlaying) mediaButtonStart.playbackStarted()
+            if (player.isPlaying) {
+                mediaButtonStart.playbackStarted()
+                if ((events.contains(Player.EVENT_IS_PLAYING_CHANGED) || events.contains(Player.EVENT_TRACKS_CHANGED)) &&
+                    player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) {
+                    problemNotification.onPlaybackResumed()
+                }
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -435,14 +442,9 @@ class PlaybackService : MediaSessionService() {
             var generation = 0L
             dsdConversion.values.drop(1).collect { player.reopenUpcomingDsd(++generation) }
         }
-        val problemNotification = PlaybackProblemNotification(this)
         serviceScope.launch {
             interruptions.current.collect { interruption ->
-                when {
-                    interruption == null -> problemNotification.cancel()
-                    // In the app, its dialog explains the stop instead.
-                    !(application as VesqenApplication).mainActivityVisible -> problemNotification.show(interruption)
-                }
+                problemNotification.update(interruption, (application as VesqenApplication).mainActivityVisible)
             }
         }
         telemetry.attachPlayer(player)

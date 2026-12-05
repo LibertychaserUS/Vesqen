@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.playback.PlaybackInterruption
+import io.github.sumirenokai.vesqen.playback.PlaybackInterruptions
 import io.github.sumirenokai.vesqen.playback.PlaybackProblem
 import io.github.sumirenokai.vesqen.playback.TRIAL_SYSTEM_OUTPUT
 import io.github.sumirenokai.vesqen.playback.UnplayableTrackSettings
@@ -112,6 +113,35 @@ class PlaybackProblemUiTest {
 
         assertEquals(0, tagCount("vesqen.playback-problem.next"))
         compose.onNodeWithTag("vesqen.playback-problem.ok").assertIsDisplayed()
+    }
+
+    @Test fun theForegroundAppShowsEachPauseOnce() {
+        val interruptions = PlaybackInterruptions()
+        compose.setContent {
+            VesqenTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalPlaybackInterruptions provides interruptions) {
+                    VesqenAppContent(
+                        state = VesqenUiState(),
+                        onRequestMusicAccess = {},
+                        onOpenAppSettings = {},
+                        onOpenNotificationSettings = {},
+                        onRescan = {},
+                        onTrackSelected = {},
+                        onPrevious = {},
+                        onPlayPause = {},
+                        onNext = {},
+                        onSeek = { _, _ -> },
+                        onCyclePlaybackOrder = {},
+                    )
+                }
+            }
+        }
+
+        compose.runOnIdle { interruptions.interrupted(PlaybackProblem.SOURCE_UNAVAILABLE, "entry", "Night Voyage") }
+        compose.onNodeWithText(context.getString(R.string.playback_problem_source)).assertIsDisplayed()
+        compose.onNodeWithTag("vesqen.playback-problem.ok").performClick()
+        compose.runOnIdle { interruptions.interrupted(PlaybackProblem.SOURCE_UNAVAILABLE, "entry", "Night Voyage") }
+        compose.onNodeWithTag("vesqen.playback-problem").assertDoesNotExist()
     }
 
     @Test fun theSkipSwitchIsLastInPlaybackOutputAndSavesTheChoice() {

@@ -1,11 +1,13 @@
 package io.github.sumirenokai.vesqen.playback
 
 import android.Manifest
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -18,7 +20,31 @@ import io.github.sumirenokai.vesqen.R
  * Opening it shows the app's own explanation, which replaces it. Quiet: no sound or vibration.
  */
 internal class PlaybackProblemNotification(private val context: Context) {
-    fun show(interruption: PlaybackInterruption) {
+    private var observedInterruption = false
+
+    fun onForeground(interruptions: PlaybackInterruptions) {
+        if (interruptions.current.value == null) {
+            val pending = context.getSystemService(NotificationManager::class.java)?.activeNotifications
+                ?.firstOrNull { it.id == NOTIFICATION_ID && it.tag == null }
+                ?.notification?.extras?.getBundle(NOTICE)?.toInterruption()
+            if (pending != null) interruptions.restore(pending)
+        }
+        // A legacy or unreadable notice remains available if there is no dialog to replace it.
+        if (interruptions.current.value != null) cancel()
+    }
+
+    fun update(interruption: PlaybackInterruption?, activityVisible: Boolean) {
+        when {
+            interruption == null && observedInterruption -> cancel()
+            interruption != null && !activityVisible -> show(interruption)
+        }
+        observedInterruption = interruption != null
+    }
+
+    // A recreated service may already have an empty in-memory state while a notice still exists.
+    fun onPlaybackResumed() = cancel()
+
+    private fun show(interruption: PlaybackInterruption) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -50,19 +76,61 @@ internal class PlaybackProblemNotification(private val context: Context) {
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(openApp)
-                .setAutoCancel(true)
+                .addExtras(Bundle().apply { putBundle(NOTICE, interruption.toNotificationState()) })
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setSilent(true)
                 .build(),
         )
     }
 
-    fun cancel() {
+    private fun cancel() {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+    }
+
+    // Only dialog data follows the title already displayed by the notification. USB identity,
+    // paths, and transport or failure details stay out of notification extras.
+    private fun PlaybackInterruption.toNotificationState() = Bundle().apply {
+        putString("trackTitle", trackTitle)
+        putString("queueEntryId", queueEntryId)
+        putString("kind", kind?.name)
+        strictOutput?.let { status ->
+            putString("mode", status.mode.name)
+            putString("failure", status.failure?.name)
+            putString("origin", status.failureOrigin?.name)
+            putString("decision", status.decisionCode)
+            putLong("observedAt", status.observedAtEpochMs)
+            putLong("generation", status.generation)
+        }
+    }
+
+    private fun Bundle.toInterruption(): PlaybackInterruption? {
+        val title = getString("trackTitle") ?: return null
+        val entry = getString("queueEntryId") ?: return null
+        val kind = PlaybackProblem.entries.firstOrNull { it.name == getString("kind") }
+        if (kind != null) return PlaybackInterruption(0, kind, entry, title)
+
+        val decision = getString("decision") ?: return null
+        val failure = UsbOutputFailure.entries.firstOrNull { it.name == getString("failure") } ?: return null
+        val mode = UsbOutputMode.entries.firstOrNull { it.name == getString("mode") } ?: return null
+        val status = try {
+            UsbOutputStatus(
+                mode = mode,
+                phase = UsbOutputPhase.FAILED,
+                failure = failure,
+                decisionCode = decision,
+                observedAtEpochMs = getLong("observedAt"),
+                generation = getLong("generation"),
+                failureOrigin = UsbOutputFailureOrigin.entries.firstOrNull { it.name == getString("origin") },
+            ).takeIf(UsbOutputStatus::failureInterruptsUser) ?: return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        return PlaybackInterruption(0, null, entry, title, status)
     }
 
     private companion object {
         const val CHANNEL_ID = "playback_problems"
+        const val NOTICE = "io.github.sumirenokai.vesqen.PAUSE_NOTICE"
 
         /** Media3 uses 1001 and 20938; the service's rejected start uses 20939. */
         const val NOTIFICATION_ID = 20940

@@ -64,6 +64,10 @@ internal class PlaybackInterruptions {
         state.value = PlaybackInterruption(nextId++, null, item?.queueEntryId().orEmpty(), item?.title().orEmpty(), status)
     }
 
+    fun restore(interruption: PlaybackInterruption) {
+        if (state.value == null) state.value = interruption.copy(id = nextId++)
+    }
+
     fun resetTrackPause() {
         lastTrackPause = null
     }
