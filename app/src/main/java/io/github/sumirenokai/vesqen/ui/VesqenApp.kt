@@ -904,8 +904,7 @@ fun VesqenAppContent(
         val acknowledge = { playbackInterruptions.acknowledge(playbackInterruption.id) }
         PlaybackProblemDialog(
             interruption = playbackInterruption,
-            // A one-track queue under repeat all would only come back to the same track.
-            canSkipNext = state.playback.canSkipNext && state.playback.queueSize > 1,
+            canSkipNext = state.playback.canPlayNextAfterProblem,
             showAutoSkipNote = skipUnplayable == false,
             onRetry = {
                 acknowledge()
@@ -929,7 +928,7 @@ fun VesqenAppContent(
             onSetUsbOutputMode = setUsbOutputMode,
             onOpenPremium = if (premiumAccess != null) ::openPremium else null,
             onAnswerUsbOutputConsent = onAnswerUsbOutputConsent,
-            onSkipTrack = onPlayNextAfterProblem,
+            onSkipTrack = onPlayNextAfterProblem.takeIf { state.playback.canPlayNextAfterProblem },
             onResumeAfterOutputChange = onRetryPlayback,
         )
     }

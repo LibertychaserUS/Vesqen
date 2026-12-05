@@ -159,6 +159,10 @@ data class PlaybackSnapshot(
     val hasActiveTrack: Boolean
         get() = trackId != null
 
+    /** A one-track queue under repeat all would only come back to the same track. */
+    internal val canPlayNextAfterProblem: Boolean
+        get() = canSkipNext && queueSize > 1
+
     val declaration: OutputDeclaration?
         get() = resolveOutputDeclaration(usbOutputStatus, outputVerification)
 

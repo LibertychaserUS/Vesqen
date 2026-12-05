@@ -37,6 +37,18 @@ class PlaybackControllerPolicyTest {
     }
 
     @Test
+    fun `playback problems offer next only when another queue entry can be reached`() {
+        val hasNext = PlaybackSnapshot(canSkipNext = true, queueSize = 2)
+        assertEquals(true, hasNext.canPlayNextAfterProblem)
+
+        val queueEnd = hasNext.copy(canSkipNext = false, queueIndex = 1)
+        assertEquals(false, queueEnd.canPlayNextAfterProblem)
+
+        val repeatingOneEntry = hasNext.copy(queueSize = 1, repeatMode = PlaybackRepeatMode.ALL)
+        assertEquals(false, repeatingOneEntry.canPlayNextAfterProblem)
+    }
+
+    @Test
     fun `position-only projection preserves structural state`() {
         val queue = listOf(PlaybackQueueItem(1, "Track", "Artist", isCurrent = true, listIndex = 0))
         val original = PlaybackSnapshot(
