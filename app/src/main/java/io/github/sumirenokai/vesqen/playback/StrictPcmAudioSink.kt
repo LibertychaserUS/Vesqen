@@ -18,6 +18,11 @@ import kotlin.math.abs
 /** A strict-policy refusal can be reported after the sink drains its predecessor. */
 internal class StrictUsbFormatRefusal(val report: () -> Unit) : Exception()
 
+internal enum class DirectBoundaryDecision { ALLOW, RECHECK_ON_PLAY }
+
+/** Resolves a pending policy decision without letting a paused period bypass its next check. */
+internal typealias DirectBoundaryAction = (resolve: (DirectBoundaryDecision) -> Unit) -> Unit
+
 /**
  * M7 D9. Vesqen's own USB output plays through it; the official path stays on Media3's
  * `DefaultAudioSink` until a phone with that channel can verify the change (#286).
@@ -28,7 +33,7 @@ internal class StrictUsbFormatRefusal(val report: () -> Unit) : Exception()
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class StrictPcmAudioSink(
     private val provider: AudioOutputProvider,
-    private val beforePeriod: (AudioSink.AudioSinkConfig) -> (() -> Unit)? = { null },
+    private val beforePeriod: (AudioSink.AudioSinkConfig) -> DirectBoundaryAction? = { null },
     /**
      * Called first in every [configure], on the playback thread. Media3 names the playlist item it
      * configures for there (timeline and period), which the provider's format gate needs (#282).
@@ -45,7 +50,8 @@ internal class StrictPcmAudioSink(
     private var output: AudioOutput? = null
     private var periodCheck: AudioSink.AudioSinkConfig? = null
     private var blockedPeriod = false
-    private var deferredAction: (() -> Unit)? = null
+    private var deferredAction: DirectBoundaryAction? = null
+    private var pendingBoundary: PendingBoundary? = null
     private var lastPeriod: Any? = null
     private var refusedConfiguration: AudioSink.ConfigurationException? = null
     private var trimmedInput: ByteBuffer? = null
@@ -58,6 +64,11 @@ internal class StrictPcmAudioSink(
     private var trimmedFramesFromPreviousItems = 0L
     private var inputBuffer: ByteBuffer? = null
     private var handledEndOfStream = false
+
+    private class PendingBoundary(val config: AudioSink.AudioSinkConfig) {
+        // The main thread resolves the decision after the playback thread has drained.
+        @Volatile var decision: DirectBoundaryDecision? = null
+    }
 
     private class Configuration(val formatConfig: AudioOutputProvider.FormatConfig, val outputConfig: AudioOutputProvider.OutputConfig) {
         val frameSize = Util.getPcmFrameSize(formatConfig.format.pcmEncoding, formatConfig.format.channelCount)
@@ -121,15 +132,27 @@ internal class StrictPcmAudioSink(
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         check(inputBuffer == null || inputBuffer === buffer)
         if (blockedPeriod) return false
+        pendingBoundary?.let { boundary ->
+            val decision = boundary.decision ?: return false
+            if (periodCheck === boundary.config) {
+                if (decision == DirectBoundaryDecision.RECHECK_ON_PLAY) {
+                    if (!playing) return false
+                } else {
+                    lastPeriod = boundary.config.mediaPeriodId
+                    periodCheck = null
+                }
+            }
+            pendingBoundary = null
+        }
         periodCheck?.let { next ->
             if (deferredAction == null) deferredAction = beforePeriod(next)
             val action = deferredAction
             if (action != null) {
                 if (drainPreviousOutput()) return false
                 deferredAction = null
-                periodCheck = null
-                blockedPeriod = true
-                action()
+                val boundary = PendingBoundary(next)
+                pendingBoundary = boundary
+                action { boundary.decision = it }
                 return false
             }
             lastPeriod = next.mediaPeriodId
@@ -277,6 +300,7 @@ internal class StrictPcmAudioSink(
         }
         pendingConfiguration = null
         deferredAction = null
+        pendingBoundary = null
         blockedPeriod = false
         trimmer?.flush()
         inputBuffer = null

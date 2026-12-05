@@ -241,7 +241,7 @@ data class UsbOutputStatus(
         get() = officialMixerApiSupport?.takeUnless { it.mixerApiAvailable || directUsbAvailable }
 
     internal val isOfficialMixerActive: Boolean
-        get() = playbackQuality == null && phase == UsbOutputPhase.ACTIVE && decisionCode == OFFICIAL_USB_ACTIVE
+        get() = phase == UsbOutputPhase.ACTIVE && decisionCode == OFFICIAL_USB_ACTIVE
 
     /** The selected system route must wait for an earlier output to be returned safely. */
     val systemOutputBlocked: Boolean

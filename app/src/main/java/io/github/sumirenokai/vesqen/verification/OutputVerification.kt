@@ -143,7 +143,7 @@ object OutputVerificationMatcher {
 fun resolveOutputDeclaration(
     status: UsbOutputStatus,
     verification: OutputVerificationMatch?,
-): OutputDeclaration? = if (status.isOfficialMixerActive && verification != null) {
+): OutputDeclaration? = if (status.isVerifiableOfficialOutput() && verification != null) {
     OutputDeclaration.BIT_PERFECT_VERIFIED
 } else {
     status.declaration
@@ -154,7 +154,7 @@ fun OutputVerificationContext(
     status: UsbOutputStatus,
 ): OutputVerificationContext? {
     // Existing verification records describe the official mixer path.
-    if (!status.isOfficialMixerActive) return null
+    if (!status.isVerifiableOfficialOutput()) return null
     return OutputVerificationContext(
         runtime = runtime,
         dac = status.hardwareIdentity ?: return null,
@@ -163,6 +163,9 @@ fun OutputVerificationContext(
         sinkFormat = status.sinkFormat?.toVerificationFormat() ?: return null,
     )
 }
+
+private fun UsbOutputStatus.isVerifiableOfficialOutput(): Boolean =
+    isOfficialMixerActive && playbackQuality == null
 
 private fun AudioFormatSummary.toVerificationFormat() = VerificationPcmFormat(
     sampleRateHz = sampleRateHz,

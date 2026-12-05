@@ -2,6 +2,7 @@ package io.github.sumirenokai.vesqen.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -15,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.sumirenokai.vesqen.R
 import io.github.sumirenokai.vesqen.playback.PlaybackInterruption
 import io.github.sumirenokai.vesqen.playback.PlaybackProblem
+import io.github.sumirenokai.vesqen.playback.TRIAL_SYSTEM_OUTPUT
 import io.github.sumirenokai.vesqen.playback.UnplayableTrackSettings
 import io.github.sumirenokai.vesqen.playback.UsbOutputMode
 import io.github.sumirenokai.vesqen.playback.UsbOutputPhase
@@ -37,6 +39,7 @@ class PlaybackProblemUiTest {
 
     @After fun clearPreferences() {
         context.getSharedPreferences("unplayable_tracks", 0).edit().clear().commit()
+        context.getSharedPreferences("strict_output_notices", 0).edit().remove("trial_system_output").commit()
     }
 
     private fun showDialog(kind: PlaybackProblem, canSkipNext: Boolean = true, showAutoSkipNote: Boolean = true) {
@@ -52,6 +55,27 @@ class PlaybackProblemUiTest {
                 )
             }
         }
+    }
+
+    @Test fun aTrialNoticeStaysDismissedAcrossNewOutputSnapshots() {
+        context.getSharedPreferences("strict_output_notices", 0).edit().remove("trial_system_output").commit()
+        val status = mutableStateOf(UsbOutputStatus(
+            mode = UsbOutputMode.STRICT_BIT_PERFECT,
+            phase = UsbOutputPhase.SYSTEM,
+            decisionCode = TRIAL_SYSTEM_OUTPUT,
+            generation = 1,
+        ))
+        compose.setContent {
+            VesqenTheme(darkTheme = false) {
+                StrictUsbFailureDialog(status.value, canChangeOutputMode = true, onSetUsbOutputMode = {})
+            }
+        }
+        val body = context.getString(R.string.usb_quality_trial)
+        compose.onNodeWithText(body).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.close)).performClick()
+        compose.onNodeWithText(body).assertDoesNotExist()
+        compose.runOnIdle { status.value = status.value.copy(generation = 2) }
+        compose.onNodeWithText(body).assertDoesNotExist()
     }
 
     private fun tagCount(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size

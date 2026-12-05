@@ -93,6 +93,7 @@ class UsbOutputCoordinatorTest {
     private val preferences = context.getSharedPreferences("usb_output_preferences", Context.MODE_PRIVATE)
     private val repository = UsbOutputStateRepository()
     private val published = mutableListOf<UsbOutputStatus>()
+    private val reportedQualities = mutableListOf<StrictUsbQuality>()
     private val mixer = FakeMixerAdapter()
     // Stable in-memory sources keep asynchronous file-not-found errors out of lifecycle tests.
     private val realPlayer = ExoPlayer.Builder(context).setMediaSourceFactory(object : MediaSource.Factory {
@@ -122,7 +123,12 @@ class UsbOutputCoordinatorTest {
     private lateinit var coordinator: UsbOutputCoordinator
     private var sleepTimer: PlaybackSleepTimer? = null
 
-    private fun start(modifyAudioSettingsGranted: Boolean = true, usbHost: Boolean = true, direct: DirectUsbRoute? = null) {
+    private fun start(
+        modifyAudioSettingsGranted: Boolean = true,
+        usbHost: Boolean = true,
+        direct: DirectUsbRoute? = null,
+        rendererChecksDirectBoundaries: Boolean = false,
+    ) {
         if (modifyAudioSettingsGranted) {
             shadowOf(context).grantPermissions(Manifest.permission.MODIFY_AUDIO_SETTINGS)
         }
@@ -134,6 +140,8 @@ class UsbOutputCoordinatorTest {
             mixerAdapter = mixer,
             strictOutputAllowed = { strictAllowed },
             directRoute = direct,
+            rendererChecksDirectBoundaries = rendererChecksDirectBoundaries,
+            onNonStrictPlayback = { reportedQualities += it },
             onPlayerStopping = { sleepTimer?.onPlayerStopping(it) },
         )
         coordinator.attachPlayer(player)
@@ -1071,6 +1079,34 @@ class UsbOutputCoordinatorTest {
     }
 
     // Pausing and reopening the gate
+
+    @Test
+    fun `pausing a lossy official track revokes active and closes the gate`() {
+        val output = reachActive(mediaItem(mimeType = "audio/mpeg"))
+        assertEquals(StrictUsbQuality.LOSSY_SOURCE, status().playbackQuality)
+        player.pause()
+        idle()
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+    }
+
+    @Test
+    fun `focus loss and queue end close the official gate on a lossy track`() {
+        val output = reachActive(mediaItem(mimeType = "audio/mpeg"))
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+        output.pause()
+        output.play()
+        coordinator.onPlaybackSuppressionReasonChanged(Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+        idle()
+        assertStatus(UsbOutputPhase.ACTIVE, "strict_usb.active")
+
+        reportedPlaybackState = Player.STATE_ENDED
+        coordinator.onPlaybackStateChanged(Player.STATE_ENDED)
+        assertStatus(UsbOutputPhase.APPLYING, "strict_usb.configured_not_playing")
+        assertFalse(output.write(pcm(), 1, 0))
+    }
 
     @Test
     fun `stopping strict official playback closes the gate even when play is still requested`() {
@@ -2701,9 +2737,12 @@ class UsbOutputCoordinatorTest {
 
     private val direct = FakeDirectRoute()
 
-    private fun reachDirectActive(items: List<MediaItem> = listOf(mediaItem())) {
+    private fun reachDirectActive(
+        items: List<MediaItem> = listOf(mediaItem()),
+        rendererChecksDirectBoundaries: Boolean = false,
+    ) {
         connect(dac)
-        start(direct = direct)
+        start(direct = direct, rendererChecksDirectBoundaries = rendererChecksDirectBoundaries)
         player.setMediaItems(items)
         player.prepare()
         idle()
@@ -2940,6 +2979,13 @@ class UsbOutputCoordinatorTest {
 
         assertStatus(UsbOutputPhase.AVAILABLE, "direct_usb.available")
         assertTrue(direct.calls.contains("inspect"))
+        assertNull(status().playbackQuality)
+        assertTrue(reportedQualities.isEmpty())
+
+        player.play()
+        idle()
+        notifyDeliveredOutput()
+        idle()
         assertEquals(StrictUsbQuality.LOSSY_SOURCE, status().playbackQuality)
     }
 
@@ -3193,6 +3239,145 @@ class UsbOutputCoordinatorTest {
         assertFalse(playerCalls.contains("stop"))
         assertTrue(direct.calls.isEmpty())
         assertEquals(UsbOutputPhase.ACTIVE, status().phase)
+    }
+
+    @Test
+    fun `lossy source awaiting direct USB introduction stays system mixed`() {
+        direct.inspection = DirectUsbInspection.IntroductionNeeded("Test DAC", UsbDeviceIdentity(1, 2, 3))
+        connect(dac)
+        start(direct = direct)
+        loadTrack(mediaItem(mimeType = "audio/mpeg"))
+        requestStrict()
+
+        assertStatus(UsbOutputPhase.SYSTEM, "direct_usb.introduction_pending_play")
+        assertEquals(OutputDeclaration.SYSTEM_MIXED, status().declaration)
+        assertNull(status().playbackQuality)
+        assertTrue(reportedQualities.isEmpty())
+    }
+
+    @Test
+    fun `a paused skip to a lossy item waits for Play before refusing`() {
+        preferences.edit { putBoolean(PAUSE_WHEN_NOT_STRICT, true) }
+        reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "lossy", mimeType = "audio/mpeg")),
+            rendererChecksDirectBoundaries = true)
+        player.pause()
+        idle()
+        player.seekToNextMediaItem()
+        idle()
+
+        assertFalse(player.playWhenReady)
+        assertEquals("lossy", player.currentMediaItem?.mediaId)
+        assertTrue(published.none { it.phase == UsbOutputPhase.FAILED })
+
+        player.play()
+        idle()
+        assertStatus(UsbOutputPhase.FAILED, "strict_usb.pause_lossy_source")
+        assertEquals(UsbOutputFailureOrigin.USER_PLAYBACK, status().failureOrigin)
+    }
+
+    @Test
+    fun `disabling quality pause while the renderer waits releases the next buffer`() {
+        preferences.edit { putBoolean(PAUSE_WHEN_NOT_STRICT, true) }
+        reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "lossy", mimeType = "audio/mpeg")),
+            rendererChecksDirectBoundaries = true)
+        val audio = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AudioOutput::class.java)) { _, method, args ->
+            when (method.name) {
+                "write" -> { (args[0] as ByteBuffer).apply { position(limit()) }; true }
+                else -> null
+            }
+        } as AudioOutput
+        val sink = StrictPcmAudioSink(object : AudioOutputProvider by direct.provider {
+            override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig) = outputConfig()
+            override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput = audio
+        }, beforePeriod = coordinator::directBoundaryAction)
+        sink.configure(boundaryConfig(1))
+        val upcoming = pcm()
+        assertFalse(sink.handleBuffer(upcoming, 0, 1))
+
+        preferences.edit { putBoolean(PAUSE_WHEN_NOT_STRICT, false) }
+        idle()
+
+        assertTrue(sink.handleBuffer(upcoming, 0, 1))
+        assertFalse(upcoming.hasRemaining())
+        assertEquals("first", player.currentMediaItem?.mediaId)
+        assertTrue(published.none { it.phase == UsbOutputPhase.FAILED })
+    }
+
+    @Test
+    fun `pausing during a renderer boundary still checks the upcoming track on Play`() {
+        preferences.edit { putBoolean(PAUSE_WHEN_NOT_STRICT, true) }
+        reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "lossy", mimeType = "audio/mpeg")),
+            rendererChecksDirectBoundaries = true)
+        val interruptions = PlaybackInterruptions()
+        repository.addListener { interruptions.strictPaused(it, player.currentMediaItem) }
+        val sink = StrictPcmAudioSink(object : AudioOutputProvider by direct.provider {
+            override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig) = outputConfig()
+            override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput =
+                throw AssertionError("The pending pause decision let the next track open the DAC")
+        }, beforePeriod = coordinator::directBoundaryAction)
+        sink.play()
+        sink.configure(boundaryConfig(1))
+        val upcoming = pcm()
+        assertFalse(sink.handleBuffer(upcoming, 0, 1))
+
+        player.pause()
+        sink.pause()
+        idle()
+        assertNull(interruptions.current.value)
+        assertEquals("first", player.currentMediaItem?.mediaId)
+
+        player.play()
+        sink.play()
+        idle()
+        assertFalse(sink.handleBuffer(upcoming, 0, 1))
+        idle()
+
+        assertStatus(UsbOutputPhase.FAILED, "strict_usb.pause_lossy_source")
+        assertEquals("lossy", interruptions.current.value?.trackTitle)
+        assertTrue(upcoming.hasRemaining())
+    }
+
+    @Test
+    fun `the renderer boundary pauses a lossy track once and explains the next track`() {
+        preferences.edit { putBoolean(PAUSE_WHEN_NOT_STRICT, true) }
+        reachDirectActive(listOf(mediaItem(mediaId = "first"), mediaItem(mediaId = "lossy", mimeType = "audio/mpeg")),
+            rendererChecksDirectBoundaries = true)
+        val interruptions = PlaybackInterruptions()
+        repository.addListener { interruptions.strictPaused(it, player.currentMediaItem) }
+        val boundary = boundaryConfig(1)
+        coordinator.onMediaItemTransition(player.getMediaItemAt(1), Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        assertTrue(published.none { it.phase == UsbOutputPhase.FAILED })
+        val action = checkNotNull(coordinator.directBoundaryAction(boundary))
+
+        action { error("A quality pause must not release the upcoming buffer") }
+        action { }
+        idle()
+
+        assertStatus(UsbOutputPhase.FAILED, "strict_usb.pause_lossy_source")
+        assertEquals(UsbOutputFailureOrigin.TRACK_TRANSITION, status().failureOrigin)
+        assertEquals(1, published.count { it.phase == UsbOutputPhase.FAILED })
+        assertEquals("lossy", interruptions.current.value?.trackTitle)
+    }
+
+    @Test
+    fun `repeated delivery for the same lossy period records one quality event`() {
+        reachDirectActive(listOf(mediaItem(mimeType = "audio/mpeg")), rendererChecksDirectBoundaries = true)
+        notifyDeliveredOutput()
+        notifyDeliveredOutput()
+        idle()
+
+        assertEquals(StrictUsbQuality.LOSSY_SOURCE, status().playbackQuality)
+        assertEquals(listOf(StrictUsbQuality.LOSSY_SOURCE), reportedQualities)
+    }
+
+    private fun boundaryConfig(index: Int): AudioSink.AudioSinkConfig {
+        val timeline = player.currentTimeline
+        return AudioSink.AudioSinkConfig.Builder(androidx.media3.common.Format.Builder()
+            .setSampleMimeType("audio/raw").setPcmEncoding(C.ENCODING_PCM_16BIT)
+            .setSampleRate(48_000).setChannelCount(2).build())
+            .setTimeline(timeline)
+            .setMediaPeriodId(androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(timeline.getUidOfPeriod(index)))
+            .build()
     }
 
     @Test
@@ -3804,8 +3989,11 @@ class UsbOutputCoordinatorTest {
         shadowOf(context.getSystemService(UsbManager::class.java)).addOrUpdateUsbDevice(device, true)
     }
 
-    private fun loadTrack(sampleRateHz: Int = 48_000, bitDepth: Int = 16) {
-        player.setMediaItem(mediaItem(sampleRateHz, bitDepth))
+    private fun loadTrack(sampleRateHz: Int = 48_000, bitDepth: Int = 16) =
+        loadTrack(mediaItem(sampleRateHz, bitDepth))
+
+    private fun loadTrack(item: MediaItem) {
+        player.setMediaItem(item)
         player.prepare()
         idle()
         playerCalls.clear()
@@ -3817,10 +4005,10 @@ class UsbOutputCoordinatorTest {
     }
 
     /** Leaves the coordinator holding a plan, with the rebuild already done when [play] is true. */
-    private fun prepareStrictPlan(play: Boolean = true) {
+    private fun prepareStrictPlan(play: Boolean = true, item: MediaItem = mediaItem()) {
         connectDacWithMixer()
         start()
-        loadTrack()
+        loadTrack(item)
         requestStrict()
         if (play) {
             player.play()
@@ -3829,8 +4017,8 @@ class UsbOutputCoordinatorTest {
         }
     }
 
-    private fun reachActive(): StrictGatedAudioOutput {
-        prepareStrictPlan()
+    private fun reachActive(item: MediaItem = mediaItem()): StrictGatedAudioOutput {
+        prepareStrictPlan(item = item)
         val output = strictOutput()
         idle()
         ShadowAudioTrack.setRoutedDevice(dac)
@@ -3988,7 +4176,7 @@ class UsbOutputCoordinatorTest {
                 .setMediaId(mediaId)
                 .setUri(track.contentUri)
                 .setMediaMetadata(
-                    MediaMetadata.Builder().setExtras(TelemetryMediaItemExtras.from(track)).build(),
+                    MediaMetadata.Builder().setTitle(mediaId).setExtras(TelemetryMediaItemExtras.from(track)).build(),
                 )
                 .build()
         }
