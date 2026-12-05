@@ -1,11 +1,14 @@
 package io.github.sumirenokai.vesqen.playback
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.os.Looper
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.sumirenokai.vesqen.usb.session.TakeoverMarker
 import io.github.sumirenokai.vesqen.usb.session.UsbDeviceIdentity
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,6 +58,74 @@ class DirectUsbVolumeTest {
         assertFalse(reopened.fixedVolumeConfirmed(first.copy(productId = 12)))
         assertFalse(reopened.fixedVolumeConfirmed(first.copy(vendorId = 13)))
         assertEquals(-30 * 256, reopened.startVolume(first))
+    }
+
+    @Test
+    fun `USB confirmations are immediately visible without blocking on preference writes`() {
+        val writes = mutableListOf<String>()
+        val memory = PreferencesDirectUsbVolumeMemory(trackingPreferenceWrites(writes))
+        val device = UsbDeviceIdentity(1, 2, 3)
+
+        assertTrue(memory.confirmIntroduction())
+        assertTrue(memory.confirmFixedVolume(device))
+
+        assertTrue(memory.introductionConfirmed())
+        assertTrue(memory.fixedVolumeConfirmed(device))
+        assertEquals(listOf("apply", "apply"), writes)
+    }
+
+    @Test
+    fun `checking a detached USB marker clears it without blocking on disk`() {
+        val writes = mutableListOf<String>()
+        val tracked = trackingPreferenceWrites(writes)
+        val store = PreferencesTakeoverMarkerStore(tracked)
+        assertTrue(store.write(TakeoverMarker(UsbDeviceIdentity(1, 2, 3), null, null)))
+        writes.clear()
+
+        assertFalse(store.isOccupied())
+
+        assertTrue(tracked.getSharedPreferences("direct_usb_takeover", Context.MODE_PRIVATE).all.isEmpty())
+        assertEquals(listOf("apply"), writes)
+    }
+
+    @Test
+    fun `the active takeover marker is written and finished synchronously`() {
+        val writes = mutableListOf<String>()
+        val store = PreferencesTakeoverMarkerStore(trackingPreferenceWrites(writes))
+
+        requireNotNull(store.acquire(UsbDeviceIdentity(1, 2, 3)))
+        assertTrue(store.finish(allReleased = true))
+
+        assertEquals(listOf("commit", "commit"), writes)
+    }
+
+    private fun trackingPreferenceWrites(writes: MutableList<String>): Context = object : ContextWrapper(context) {
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+            val prefs = super.getSharedPreferences(name, mode)
+            return object : SharedPreferences by prefs {
+                override fun edit(): SharedPreferences.Editor {
+                    val editor = prefs.edit()
+                    return object : SharedPreferences.Editor by editor {
+                        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
+                            editor.putBoolean(key, value)
+                            return this
+                        }
+
+                        override fun clear(): SharedPreferences.Editor {
+                            editor.clear()
+                            return this
+                        }
+
+                        override fun apply() {
+                            writes += "apply"
+                            editor.apply()
+                        }
+
+                        override fun commit() = editor.commit().also { writes += "commit" }
+                    }
+                }
+            }
+        }
     }
 
     @Test

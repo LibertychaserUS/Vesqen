@@ -45,6 +45,7 @@ import io.github.sumirenokai.vesqen.usb.session.TakeoverMarkerStore
 import io.github.sumirenokai.vesqen.usb.session.CleanupRecord
 import io.github.sumirenokai.vesqen.usb.session.UsbTakeoverRecovery
 import io.github.sumirenokai.vesqen.usb.session.UsbPlaybackVolume
+import io.github.sumirenokai.vesqen.usb.session.UsbStreamFactory
 import io.github.sumirenokai.vesqen.usb.session.activeUsbConfiguration
 import io.github.sumirenokai.vesqen.usb.session.legacyRecoveryFallback
 import io.github.sumirenokai.vesqen.usb.session.playbackVolume
@@ -342,6 +343,7 @@ internal class AndroidDirectUsbRoute(
     private val volumeMemory: DirectUsbVolumeMemory,
     private val control: ScheduledExecutorService = sharedControl,
     private val onOutputInterrupted: (Long) -> Unit = {},
+    private val streams: UsbStreamFactory = UsbStreamFactory.NATIVE,
     private val busSpeed: (Int) -> UsbStreamEngine.SpeedQuery = { UsbStreamEngine.busSpeed(it) },
 ) : DirectUsbRoute {
     private val appContext = context.applicationContext
@@ -766,6 +768,7 @@ internal class AndroidDirectUsbRoute(
             function = target.function,
             markers = markers,
             control = control,
+            streams = streams,
             listener = object : DirectUsbSession.Listener {
                 // A session given back on purpose may still report; only the current one counts.
                 override fun onFailed(failure: DirectUsbFailure) {
@@ -1008,6 +1011,8 @@ internal class PreferencesTakeoverMarkerStore(context: Context) : TakeoverMarker
     }.commit()
 
     override fun clear() = preferences.edit().clear().commit()
+
+    override fun clearDetachedMarker() = preferences.edit().clear().apply()
 
     private companion object {
         const val DEVICE_ID = "device_id"

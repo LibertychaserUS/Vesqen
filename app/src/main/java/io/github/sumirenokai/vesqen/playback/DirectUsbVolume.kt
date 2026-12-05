@@ -166,10 +166,8 @@ internal class PreferencesDirectUsbVolumeMemory(context: Context) : DirectUsbVol
     }
 
     private fun saveConfirmation(key: String): Boolean {
-        if (preferences.edit().putBoolean(key, true).commit()) return true
-        // A failed commit still changes SharedPreferences in memory. Keep retries behind the prompt.
-        preferences.edit().remove(key).apply()
-        return false
+        preferences.edit().putBoolean(key, true).apply()
+        return true
     }
 
     override fun forgetConnection() {
