@@ -45,29 +45,28 @@ async function incrementUsage(env, ping, day) {
     ['rom',JSON.stringify([ping.manufacturer,ping.model,ping.romBuild])],
     ['recent_usb_audio',String(ping.recentUsbAudio)],
   ];
-  // Forged pings can carry endless distinct models or ROMs. Both lookups read a handful of rows
-  // through the primary keys; concurrent pings may overshoot the cap slightly, which is harmless.
-  const existing = await env.DB.prepare(`SELECT dimension, value FROM daily_dimensions WHERE day=? AND (${
-    dimensions.map(() => '(dimension=? AND value=?)').join(' OR ')})`).bind(day, ...dimensions.flat()).all();
-  const sizes = await env.DB.prepare('SELECT dimension, distinct_values FROM daily_dimension_sizes WHERE day=?').bind(day).all();
-  const known = new Set(existing.results.map(row => `${row.dimension}\u0000${row.value}`));
-  const size = new Map(sizes.results.map(row => [row.dimension, row.distinct_values]));
-  const statements = [];
-  const counted = dimensions.map(([dimension, value]) => {
-    if (known.has(`${dimension}\u0000${value}`)) return [dimension, value];
-    if ((size.get(dimension) ?? 0) >= DISTINCT_VALUES_PER_DAY) return [dimension, 'other'];
-    statements.push(env.DB.prepare(`INSERT INTO daily_dimension_sizes(day,dimension,distinct_values) VALUES(?,?,1)
-      ON CONFLICT(day,dimension) DO UPDATE SET distinct_values=distinct_values+1`).bind(day, dimension));
-    return [dimension, value];
-  });
+  // SQLite serializes the batch. Decide the bucket there so another ping cannot take its last
+  // slot between the lookup and insert. Each lookup uses the day/dimension primary key prefix.
+  const record = env.DB.prepare(`INSERT INTO daily_dimensions(day,dimension,value,count)
+    VALUES(?1,?2,CASE
+      WHEN EXISTS (SELECT 1 FROM daily_dimensions WHERE day=?1 AND dimension=?2 AND value=?3) THEN ?3
+      WHEN COALESCE((SELECT distinct_values FROM daily_dimension_sizes WHERE day=?1 AND dimension=?2),0) < ?4 THEN ?3
+      ELSE 'other' END,1)
+    ON CONFLICT(day,dimension,value) DO UPDATE SET count=count+1`);
+  // Only the first observation of an admitted value has count=1 after the upsert. The cap also
+  // keeps the overflow bucket out of the size when a client sends the literal value "other".
+  const countNew = env.DB.prepare(`INSERT INTO daily_dimension_sizes(day,dimension,distinct_values)
+    SELECT ?1,?2,1 FROM daily_dimensions WHERE day=?1 AND dimension=?2 AND value=?3 AND count=1
+    ON CONFLICT(day,dimension) DO UPDATE SET distinct_values=distinct_values+1 WHERE distinct_values < ?4`);
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO daily_totals(day,requests,daily_active,first_in_week,first_in_month) VALUES(?,1,?,?,?)
       ON CONFLICT(day) DO UPDATE SET requests=requests+1,daily_active=daily_active+excluded.daily_active,
       first_in_week=first_in_week+excluded.first_in_week,first_in_month=first_in_month+excluded.first_in_month`)
       .bind(day, Number(ping.firstToday), Number(ping.firstThisWeek), Number(ping.firstThisMonth)),
-    ...statements,
-    ...counted.map(([dimension,value]) => env.DB.prepare(`INSERT INTO daily_dimensions(day,dimension,value,count) VALUES(?,?,?,1)
-      ON CONFLICT(day,dimension,value) DO UPDATE SET count=count+1`).bind(day,dimension,value)),
+    ...dimensions.flatMap(([dimension, value]) => [
+      record.bind(day, dimension, value, DISTINCT_VALUES_PER_DAY),
+      countNew.bind(day, dimension, value, DISTINCT_VALUES_PER_DAY),
+    ]),
   ]);
 }
 
