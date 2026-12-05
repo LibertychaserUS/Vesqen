@@ -822,6 +822,7 @@ class PlaybackController(
         val startIndex: Int,
     )
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun synchronizeLibrary(player: MediaController, tracks: List<AudioTrack>) {
         if (player.mediaItemCount > 0) {
             suppressListenerPublishing = true
