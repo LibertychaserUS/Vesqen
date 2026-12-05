@@ -44,7 +44,7 @@ Android CI. It does not replace these checks or device-dependent verification.
 
 ## Changes and pull requests
 
-- Branch from `master`, or from the current `release/*` branch for a fix that must ship in that release. Name the branch by its purpose with a prefix such as `feature/`, `fix/`, `docs/`, `refactor/` or `test/`.
+- Branch from `master`, or from the current `release/*` branch for a fix that must ship in that release. Name the branch by its purpose with a prefix such as `feature/`, `fix/`, `docs/`, `refactor/` or `test/`; `python3 -I tools/check_branch_name.py` checks it.
 - Keep commits focused and describe observable behavior.
 - Don't commit `local.properties`, IDE state, SDKs, build outputs, music files, signing keys, device identifiers or private filesystem paths.
 - Keep the evidence levels separate: `SYSTEM MIXED`, `DIRECT SUPPORTED`, `BIT-PERFECT AVAILABLE`, `BIT-PERFECT REQUESTED`, `BIT-PERFECT ACTIVE` and `BIT-PERFECT VERIFIED`. No change may present a weaker level as a stronger one.

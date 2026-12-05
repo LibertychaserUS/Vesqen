@@ -36,6 +36,19 @@ baselineProfile {
     useConnectedDevices = true
 }
 
+// Gradle installs and uninstalls on every connected device, and the test phones are shared with other
+// work, so the device tasks run only against the one device ANDROID_SERIAL names.
+tasks.matching { Regex("(connected|install|uninstall|deviceAndroidTest).*").matches(it.name) }.configureEach {
+    // Locals only: the configuration cache cannot store a reference to the build script.
+    val androidSerial = providers.environmentVariable("ANDROID_SERIAL")
+    val taskName = name
+    doFirst {
+        check(!androidSerial.orNull.isNullOrBlank()) {
+            "Set ANDROID_SERIAL to one unshared device or emulator before $taskName (baselineprofile/README.md)."
+        }
+    }
+}
+
 androidComponents {
     // Profiles come from the plugin's nonMinifiedRelease target; a debuggable app records nothing useful.
     // This also keeps the module out of CI's unprefixed lintDebug and assembleDebug.

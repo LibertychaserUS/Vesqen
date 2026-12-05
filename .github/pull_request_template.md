@@ -4,7 +4,7 @@
 
 ## How it was tested
 
-- [ ] `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`
+- [ ] `./gradlew :app:testDebugUnitTest :usb-engine:testDebugUnitTest :app:lintDebug :app:assembleDebug`
 - [ ] Instrumentation tests compiled or run (if Android integration changed)
 
 <!-- Device-dependent audio claims must name the app version, phone, ROM or build, DAC, source format and verification method. List anything you couldn't verify. -->
@@ -12,5 +12,5 @@
 ## Checklist
 
 - [ ] No weaker evidence level is presented as a stronger one (`SYSTEM MIXED` … `BIT-PERFECT VERIFIED`).
-- [ ] No `INTERNET` permission, analytics, accounts or network features added to the core app.
+- [ ] No network use beyond what `docs/PRD.md` lists, and no third-party analytics, crash SDKs, ads or accounts.
 - [ ] No `local.properties`, signing keys, music files, device identifiers or private paths committed.
