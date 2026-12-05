@@ -1,7 +1,7 @@
 # Vesqen Privacy Policy
 
 - Effective date: September 26, 2026
-- Last updated: November 28, 2026
+- Last updated: December 5, 2026
 
 This policy explains what information the Vesqen Android app handles, where that information stays, what the app sends over the network, and what we receive when you contact us or join a test. It applies to every build of Vesqen we distribute, including Google Play and GitHub Releases, and to the Vesqen website.
 
@@ -148,7 +148,7 @@ Cloudflare acts as our service provider for the website, the statistics and repo
 | Website visit statistics | Shown to us for up to 6 months |
 | Cloudflare's sampled request records | Shown to us for up to 31 days |
 
-- **On your device.** Removing a music folder deletes its library records. You can also delete playlists and remove favorites in the app. To delete all app data, open Android Settings → Apps → Vesqen → Storage and clear storage, or uninstall Vesqen.
+- **On your device.** When you remove a music folder, Vesqen deletes only the library records for tracks that no other library source can find. You can also delete playlists and remove favorites in the app. To delete all app data, open Android Settings → Apps → Vesqen → Storage and clear storage, or uninstall Vesqen.
 - **Information held by our service.** Expired statistics and reports are deleted within about an hour of the time shown above. Cloudflare's database keeps its own point-in-time backups for up to 30 days, after which deleted records are gone from those backups too.
 - **Deletion on request.** We delete emails, tester entries and uploaded reports sooner if you ask.
 
