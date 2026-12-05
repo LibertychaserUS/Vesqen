@@ -280,7 +280,7 @@ class VesqenViewModel(application: Application) : AndroidViewModel(application) 
         val requestEpoch = ++libraryRefreshEpoch
         cachedLibraryReader.invalidate()
         catalogEditedDuringScan = false
-        AlbumArtworkLoader.clearMemoryCache()
+        AlbumArtworkLoader.clearForLibraryRefresh()
         updateLibrary {
             it.copy(
                 isLoading = true,

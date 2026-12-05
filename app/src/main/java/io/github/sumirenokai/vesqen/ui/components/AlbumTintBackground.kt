@@ -47,19 +47,20 @@ internal fun rememberAlbumBackground(
     motionPolicy: VesqenMotionPolicy,
 ): Color {
     val context = LocalContext.current.applicationContext
-    val artworkCacheRevision by AlbumArtworkLoader.memoryCacheRevision.collectAsState()
-    val key = track?.let { it.tintKey() to artworkCacheRevision }
+    val tintCacheRevision by AlbumArtworkLoader.tintCacheRevision.collectAsState()
+    val imageCacheRevision by AlbumArtworkLoader.imageCacheRevision.collectAsState()
+    val key = track?.let { it.tintKey() to tintCacheRevision }
     var hue by remember { mutableStateOf(key?.let(coverHueCache::get)) }
-    LaunchedEffect(key) {
+    LaunchedEffect(key, imageCacheRevision) {
         if (track == null || key == null) {
             hue = CoverHue(null)
             return@LaunchedEffect
         }
         hue = coverHueCache.get(key) ?: withContext(Dispatchers.IO) {
-            CoverHue(AlbumArtworkLoader(context).load(track, TINT_SAMPLE_PX * 2)?.let { cover ->
-                cover.samplePixels()?.let(::dominantAlbumHue)
-            })
-        }.also { coverHueCache.put(key, it) }
+            AlbumArtworkLoader(context).load(track, TINT_SAMPLE_PX * 2)?.let { cover ->
+                CoverHue(cover.samplePixels()?.let(::dominantAlbumHue))
+            }
+        }?.also { coverHueCache.put(key, it) }
     }
     val background by animateColorAsState(
         targetValue = albumBackground(hue?.hue, dark),
