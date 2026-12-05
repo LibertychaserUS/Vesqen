@@ -14,6 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBuild
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -40,6 +41,21 @@ class UsbPauseReleaseMonitorTest {
         assertEquals(1, releases)
         shadowOf(main).idleFor(Duration.ofSeconds(30))
         assertEquals(1, releases)
+    }
+
+    @Test fun vivoFamilyPhonesReleaseAsSoonAsPlaybackPauses() {
+        // The ROM freezes a paused app that left the foreground before the 30 s deadline can run.
+        ShadowBuild.setManufacturer("vivo")
+        val vivo = UsbPauseReleaseMonitor(context, Handler(main)) { releases++ }
+        try {
+            power.setIsInteractive(true)
+            vivo.setPaused(true)
+            assertEquals(1, releases)
+            shadowOf(main).idleFor(Duration.ofSeconds(30))
+            assertEquals(1, releases)
+        } finally {
+            vivo.close()
+        }
     }
 
     @Test fun pausingAfterTheScreenTurnsOffReleasesImmediately() {
