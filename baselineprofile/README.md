@@ -14,7 +14,7 @@ When it takes effect:
 
 Regenerate after large UI changes or before a release whose hot paths changed.
 
-1. Use an Android 13+ device that is not shared (a Google APIs emulator works; root is not needed on API 33+). Gradle installs on every connected device, so set `ANDROID_SERIAL` to that one.
+1. Use an Android 13+ device that is not shared (a Google APIs emulator works; root is not needed on API 33+). Gradle installs on every connected device, so set `ANDROID_SERIAL` to that one serial; the module's device tasks refuse to run without one, or with a comma-separated list.
 2. Put a large library on it and let MediaStore scan it:
 
    ```bash

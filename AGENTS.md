@@ -1,19 +1,36 @@
 # Working on Vesqen
 
-- Read `PRODUCT.md`, `CONTEXT.md`, `docs/PRD.md`, and the relevant implementation before changing behavior. `docs/PRD.md` owns scope and milestone acceptance; `DESIGN.md` owns the visual and interaction baseline.
-- Keep the current offline-first Android baseline. Playback uses Media3 in `PlaybackService`; `PlaybackController` exposes commands and `PlaybackSnapshot` to the UI. Queue checkpoints and listening history belong to the service/application lifetime.
-- `LibraryCatalog` owns MediaStore/SAF access, private SQLite metadata, scan reconciliation, and source grants. Preserve stable catalog IDs, user metadata, and old recovery state. Only a completed scan may prune unseen rows.
-- `PlaybackTelemetry.observe()` is the external Audio Proof seam. UI consumes evidence snapshots; Android/player probes stay behind the adapter. Sampling must follow active observers or an explicit diagnostic recording.
-- Preserve confidence, provenance, observation time, unavailable reasons, and privacy filtering. Source format, route selection, direct support, active bit-perfect requests, and external verification are distinct claims.
-- Prefer package boundaries and existing patterns. Add engine/module abstractions when a concrete milestone needs them; native playback and experimental USB/AI remain conditional, optional work.
-- Inspect Git status first and preserve existing modifications. Scope local refactors and tests to the task; do not infer permission to publish, push, merge, or change releases.
-- Do not create self-PRs for small, low-risk maintenance such as documentation updates, variable renames, button padding, UI spacing, or similarly localized fixes. In this personal repository, make those changes as normal direct commits unless the user explicitly requests a PR.
-- Reserve PRs for changes with independent engineering value or meaningful review risk, such as new subsystems, concurrency or race-condition fixes, architecture migrations, measurable performance work, or broad behavioral changes. Prefer the traceable flow `Issue -> PR -> tests/benchmark -> review description -> merge` when using a PR.
-- Keep PR history useful as an engineering record. Never create internal or external low-value PRs merely to influence contribution percentages, activity graphs, or other repository metrics.
-- Name every branch intended for collaboration or remote publication by its product purpose using a normal Git workflow prefix such as `feature/`, `fix/`, `develop/`, `hotfix/`, `release/`, `docs/`, `chore/`, `test/`, `refactor/`, or `perf/`.
-- Never put an agent, model, vendor, automation tool, or assistant identity in a branch name. Forbidden examples include `codex`, `agent`, `openai`, `chatgpt`, `gpt`, `claude`, `gemini`, and similar attribution. Before the first push, check the current branch name and rename any nonconforming local branch so no such remote branch is created.
-- The app has `github` and `play` product flavors (`docs/VERSIONING.md`). The self-updater and `REQUEST_INSTALL_PACKAGES` stay in `src/github`; never move them into `src/main` or the Play build.
-- Regenerate the Baseline Profile (`baselineprofile/README.md`) only with `ANDROID_SERIAL` set to an unshared emulator or device: Gradle installs and uninstalls the app on every connected device.
-- Use JDK 25 and the checked-in Gradle wrapper. Run focused regressions first, then `./gradlew.bat :app:testDebugUnitTest :usb-engine:testDebugUnitTest :app:lintDebug :app:assembleDebug` for substantial changes. Compile instrumentation tests when touched; validate Release when shared playback/storage changes warrant it.
-- Review the resulting diff. Report local unit tests/builds, executed instrumentation, manual device QA, remote CI, and milestone acceptance separately. Device-dependent claims require the evidence in `docs/M1_DEVICE_ACCEPTANCE.md` and `docs/M2_DEVICE_ACCEPTANCE.md`.
-- End each turn's final user-facing response with a sentence identifying the current model version (for example, GPT-5.6 or GPT-6). Use only the most specific version explicitly available in the session; if the subversion or model identity is unavailable, say so instead of guessing.
+Rules that a check enforces (GitHub-only features and Play permissions, Baseline Profile devices, branch
+names, production logging, UI imports) live in that check, and its failure message says what to do. This
+file keeps what checks cannot decide.
+
+## Product
+- Scope and milestone acceptance: `docs/PRD.md` (long; search it). Users, purpose and accessibility
+  targets: `PRODUCT.md`. Visual and interaction baseline: `DESIGN.md`. Audio Proof terms: `CONTEXT.md`.
+- Playback, the library and Chain work offline. Network use stays within what `docs/PRD.md` lists.
+- Anything Google Play's policies do not allow (self-updates, outside payment links, website activation,
+  all-files access) goes in `src/github`, with a `src/play` counterpart (`docs/VERSIONING.md`).
+- Library data users cannot rebuild (stable catalog IDs, user metadata, recovery state) survives every
+  change. Only a completed scan may prune rows it did not see.
+- Queue checkpoints and listening history belong to `PlaybackService` and the application, not to a screen.
+- An Audio Proof claim keeps its confidence, provenance, observation time, unavailable reason and privacy
+  filtering. Source format, route selection, direct support, an active bit-perfect request and external
+  verification are distinct claims; never present one as another.
+
+## Workflow
+- Check `git status` first and keep changes you did not make. Do not push, publish, merge or change
+  releases unless the owner asks.
+- In this personal repository, small, low-risk maintenance (docs, renames, spacing, localized fixes) goes
+  in as direct commits unless the owner asks for a PR. Open a PR for changes with real review value: new
+  subsystems, concurrency fixes, migrations, measured performance work or broad behavior changes, using
+  Issue -> PR -> tests -> review description -> merge. Never open a PR to move contribution or activity
+  metrics.
+- Branch names describe the change and never name an agent, model or vendor. Before the first push, run
+  `python3 -I tools/check_branch_name.py`.
+- With JDK 25, run focused tests first, then `./gradlew :app:testDebugUnitTest :usb-engine:testDebugUnitTest
+  :app:lintDebug :app:assembleDebug` for substantial changes. Compile instrumentation tests you touch;
+  build Release when shared playback or storage code changes.
+- Report local tests and builds, executed instrumentation, device QA, remote CI and milestone acceptance
+  separately. Device-dependent claims need the evidence the `docs/M*_DEVICE_ACCEPTANCE.md` files describe.
+- End each turn's final user-facing response with a sentence naming the current model version, as
+  specific as the session states; if it does not state one, say so instead of guessing.

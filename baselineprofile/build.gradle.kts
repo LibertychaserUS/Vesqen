@@ -1,3 +1,5 @@
+import io.github.sumirenokai.vesqen.build.AndroidSerial
+
 plugins {
     alias(libs.plugins.android.test)
     alias(libs.plugins.baselineprofile)
@@ -34,6 +36,15 @@ android {
 
 baselineProfile {
     useConnectedDevices = true
+}
+
+// The test phones are shared with other work, so the device tasks run only against the one device
+// ANDROID_SERIAL names (AndroidSerial says why).
+tasks.matching { Regex("(connected|install|uninstall|deviceAndroidTest).*").matches(it.name) }.configureEach {
+    // Locals only: the configuration cache cannot store a reference to the build script.
+    val androidSerial = providers.environmentVariable("ANDROID_SERIAL")
+    val taskName = name
+    doFirst { AndroidSerial.requireOne(androidSerial.orNull, taskName) }
 }
 
 androidComponents {
