@@ -397,7 +397,7 @@ class PlaybackService : MediaSessionService() {
             usbOutputCoordinator = it
         }
         val renderers = VesqenAudioRenderersFactory(this, outputCoordinator, telemetry::onDecoderOutputFormat, directRoute,
-            outputCoordinator::directBoundaryAction)
+            outputCoordinator::directBoundaryAction, outputCoordinator::onPlatformSinkConfigured)
         val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()

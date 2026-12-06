@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
@@ -34,19 +35,26 @@ internal class VesqenAudioRenderersFactory(
     /** M7-4: while it streams, the player plays through the strict sink into Vesqen's own USB output. */
     private val directRoute: DirectUsbRoute? = null,
     private val beforeDirectPeriod: (AudioSink.AudioSinkConfig) -> DirectBoundaryAction? = { null },
+    private val onPlatformSinkConfigured: (AudioSink.AudioSinkConfig) -> Unit = {},
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
-        val normal = DefaultAudioSink.Builder(context)
+        val platform = DefaultAudioSink.Builder(context)
             // Media3 requests float PCM for high-resolution integer sources. A strict route is only
             // activated when the USB mixer's advertised profile matches that actual request exactly.
             .setEnableFloatOutput(true)
             .setEnableAudioOutputPlaybackParameters(false)
             .setAudioOutputProvider(audioOutputProvider)
             .build()
+        val normal = object : ForwardingAudioSink(platform) {
+            override fun configure(config: AudioSink.AudioSinkConfig) {
+                onPlatformSinkConfigured(config)
+                super.configure(config)
+            }
+        }
         val route = directRoute ?: return normal
         return SelectingAudioSink(normal, StrictPcmAudioSink(route.provider, beforePeriod = beforeDirectPeriod, onConfigure = route::onSinkConfigured)) { route.streaming }
     }
