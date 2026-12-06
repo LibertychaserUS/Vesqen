@@ -3686,6 +3686,76 @@ class UsbOutputCoordinatorTest {
     }
 
     @Test
+    fun `device addition rechecks the route after accepting the introduction`() {
+        assertDeviceAdditionRechecksRoute(requestIntroduction())
+    }
+
+    @Test
+    fun `device addition rechecks the route after accepting fixed volume`() {
+        assertDeviceAdditionRechecksRoute(requestFixedVolume())
+    }
+
+    private fun assertDeviceAdditionRechecksRoute(prompt: UsbOutputStatus) {
+        direct.deferTakeover = true
+        assertTrue(answer(prompt, true))
+        idle()
+        assertNotNull(direct.pendingTakeover)
+        assertFalse(direct.streaming)
+
+        mixer.profiles[dac.id] = Result.success(listOf(MIXER_48K_16))
+        announceDacAdded()
+        idle()
+
+        assertNotNull("device addition should request release before switching to the official mixer", direct.pendingRelease)
+        checkNotNull(direct.pendingRelease).invoke(RELEASED)
+        idle()
+        assertFalse(status().decisionCode.startsWith("direct_usb."))
+    }
+
+    @Test
+    fun `device addition alone does not retry a failed and released takeover`() {
+        failAndReleaseTakeover()
+        val failure = status()
+        announceDacAdded()
+        idle()
+
+        assertEquals(failure, status())
+        assertTrue(direct.calls.isEmpty())
+    }
+
+    @Test
+    fun `physical USB insertion rechecks the route after a failed and released takeover`() {
+        failAndReleaseTakeover()
+        attach(usbDevice(UsbConstants.USB_CLASS_AUDIO))
+        idle()
+
+        assertEquals(UsbOutputPhase.AVAILABLE, status().phase)
+        assertFalse(status().decisionCode.startsWith("direct_usb."))
+        assertFalse("takeOver" in direct.calls)
+    }
+
+    private fun announceDacAdded() {
+        // The mixer is re-enumerated. Deliver only the addition, without a physical attach broadcast.
+        shadowOf(audioManager).removeOutputDevice(dac, false)
+        shadowOf(audioManager).addOutputDevice(dac, true)
+    }
+
+    private fun failAndReleaseTakeover() {
+        connect(dac)
+        start(direct = direct)
+        loadTrack()
+        direct.takeoverFailure = DirectUsbFailure(DirectUsbFailure.Reason.VOLUME_CONTROL_FAILED, "no readback")
+        requestStrict()
+        player.play()
+        idle()
+        assertFailed(UsbOutputFailure.PLATFORM_ERROR, "direct_usb.volume_control_failed")
+        assertEquals("release", direct.calls.last())
+        direct.takeoverFailure = null
+        direct.calls.clear()
+        mixer.profiles[dac.id] = Result.success(listOf(MIXER_48K_16))
+    }
+
+    @Test
     fun `official mixer arriving during takeover waits for confirmed release`() {
         beginHostOnlyTakeover()
         val obsolete = checkNotNull(direct.pendingTakeover)

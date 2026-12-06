@@ -417,6 +417,7 @@ internal class UsbOutputCoordinator(
                 origin = UsbOutputFailureOrigin.USER_PLAYBACK, directDevice = status.deviceName)
             return false
         }
+        synchronized(lock) { awaitingReattach = false }
         scheduleReconfigure(resume = true, origin = UsbOutputFailureOrigin.USER_PLAYBACK)
         return true
     }
