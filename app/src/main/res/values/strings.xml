@@ -1075,7 +1075,7 @@
     </plurals>
     <!-- #119: trial and Pro features. The trial length is PremiumAccess.TrialDays. -->
     <string name="settings_premium">Pro features</string>
-    <string name="settings_premium_not_charging">Free until 2.0</string>
+    <string name="settings_premium_not_charging">Free in beta</string>
     <string name="settings_premium_not_started">7-day trial</string>
     <plurals name="settings_premium_days_left">
         <item quantity="one">%1$d day left</item>
@@ -1083,7 +1083,7 @@
     </plurals>
     <string name="settings_premium_trial_ended">Trial ended</string>
     <string name="settings_premium_unlocked">Unlocked</string>
-    <string name="premium_status_not_charging">Pro features are free until version 2.0, and the free trial does not start before then.</string>
+    <string name="premium_status_not_charging">Pro features are free during the 2.0 test versions, and the free trial does not start until 2.0.0.</string>
     <string name="premium_status_not_started">The 7-day free trial starts the first time strict USB output plays.</string>
     <plurals name="premium_status_days_left">
         <item quantity="one">Free trial: %1$d day left.</item>
@@ -1097,7 +1097,7 @@
     <string name="premium_terms_not_charging">From version 2.0, you can try them free for 7 days and then unlock them with a one-time purchase. There is no subscription.</string>
     <string name="premium_strict_intro_title">Strict USB output is a Pro feature</string>
     <string name="premium_strict_intro_body">You can try it free for 7 days, counted from the first time it plays. After that, a one-time purchase unlocks it. Library, playback and Chain are always free.</string>
-    <string name="premium_strict_intro_body_not_charging">It is free until version 2.0. Some phones do not offer Android’s official bit-perfect path. For those phones, Vesqen’s own USB output is in development and is planned for 2.0, although this cannot be guaranteed yet. From 2.0, you can try strict USB output free for 7 days and then unlock it with a one-time purchase. Library, playback and Chain are always free.</string>
+    <string name="premium_strict_intro_body_not_charging">It is free during the 2.0 test versions. On phones that do not offer Android’s official bit-perfect path, Vesqen’s own USB output sends the audio directly to the DAC. From 2.0.0, you can try strict USB output free for 7 days and then unlock it with a one-time purchase. Library, playback and Chain are always free.</string>
     <string name="premium_strict_intro_ok">OK</string>
     <string name="premium_activation_title">Activation code</string>
     <string name="premium_activation_hint">Paste your activation code</string>

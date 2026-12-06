@@ -1048,14 +1048,14 @@
     </plurals>
     <!-- #119：试用和高级功能。试用天数见 PremiumAccess.TrialDays。 -->
     <string name="settings_premium">高级功能</string>
-    <string name="settings_premium_not_charging">2.0 前免费</string>
+    <string name="settings_premium_not_charging">测试版免费</string>
     <string name="settings_premium_not_started">可试用 7 天</string>
     <plurals name="settings_premium_days_left">
         <item quantity="other">试用还剩 %1$d 天</item>
     </plurals>
     <string name="settings_premium_trial_ended">试用已结束</string>
     <string name="settings_premium_unlocked">已解锁</string>
-    <string name="premium_status_not_charging">2.0 之前高级功能免费，不计入试用期。</string>
+    <string name="premium_status_not_charging">2.0 测试版期间高级功能免费，不计入试用期。</string>
     <string name="premium_status_not_started">7 天免费试用从严格 USB 输出第一次开始播放时计算。</string>
     <plurals name="premium_status_days_left">
         <item quantity="other">免费试用还剩 %1$d 天。</item>
@@ -1068,7 +1068,7 @@
     <string name="premium_terms_not_charging">2.0 起，高级功能可以免费试用 7 天，之后一次性买断，没有订阅。</string>
     <string name="premium_strict_intro_title">严格 USB 输出是高级功能</string>
     <string name="premium_strict_intro_body">可以免费试用 7 天，从第一次开始播放时计算，到期后一次性买断。曲库、播放和链路一直免费。</string>
-    <string name="premium_strict_intro_body_not_charging">2.0 之前可免费使用。部分手机未开放 Android 官方的 bit-perfect 通道，因此我们正在开发 Vesqen 自有的 USB 输出，使这些手机也能严格输出。该功能计划在 2.0 推出，但目前尚无法保证。2.0 起可免费试用 7 天，之后一次性买断。曲库、播放和链路一直免费。</string>
+    <string name="premium_strict_intro_body_not_charging">2.0 测试版期间可免费使用。部分手机未开放 Android 官方的 bit-perfect 通道，在这些手机上，Vesqen 通过自有的 USB 输出把音频直接送往 DAC。2.0 正式版起可免费试用 7 天，之后一次性买断。曲库、播放和链路一直免费。</string>
     <string name="premium_strict_intro_ok">确定</string>
     <string name="premium_activation_title">激活码</string>
     <string name="premium_activation_hint">粘贴激活码</string>

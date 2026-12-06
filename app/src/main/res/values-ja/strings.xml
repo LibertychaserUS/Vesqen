@@ -1048,14 +1048,14 @@
     </plurals>
     <!-- #119: trial and Pro features. The trial length is PremiumAccess.TrialDays. -->
     <string name="settings_premium">Pro 機能</string>
-    <string name="settings_premium_not_charging">2.0 より前は無料</string>
+    <string name="settings_premium_not_charging">テスト版は無料</string>
     <string name="settings_premium_not_started">7 日間のトライアル</string>
     <plurals name="settings_premium_days_left">
         <item quantity="other">残り %1$d 日</item>
     </plurals>
     <string name="settings_premium_trial_ended">トライアル終了</string>
     <string name="settings_premium_unlocked">ロック解除済み</string>
-    <string name="premium_status_not_charging">Pro 機能はバージョン 2.0 より前は無料です。この間、無料トライアルの期間は消費されません。</string>
+    <string name="premium_status_not_charging">Pro 機能は 2.0 のテスト版の間は無料です。この間、無料トライアルの期間は消費されません。</string>
     <string name="premium_status_not_started">7 日間の無料トライアルは、厳格 USB 出力で初めて再生したときに始まります。</string>
     <plurals name="premium_status_days_left">
         <item quantity="other">無料トライアルの残り：%1$d 日。</item>
@@ -1068,7 +1068,7 @@
     <string name="premium_terms_not_charging">バージョン 2.0 からは、7 日間の無料トライアル後、買い切りで利用できます。サブスクリプションではありません。</string>
     <string name="premium_strict_intro_title">厳格 USB 出力は Pro 機能です</string>
     <string name="premium_strict_intro_body">厳格 USB 出力で初めて再生したときから 7 日間、無料で試せます。その後は買い切りで利用できます。ライブラリ、再生、経路は引き続き無料です。</string>
-    <string name="premium_strict_intro_body_not_charging">バージョン 2.0 より前は無料です。Android の公式 bit-perfect 出力機能が使えないスマートフォンにも対応できるよう、Vesqen 独自の USB 出力を開発しています。2.0 での提供を予定していますが、現時点では確約できません。2.0 からは、7 日間の無料トライアル後、買い切りで利用できます。ライブラリ、再生、経路は引き続き無料です。</string>
+    <string name="premium_strict_intro_body_not_charging">2.0 のテスト版の間は無料です。Android の公式 bit-perfect 出力機能が使えないスマートフォンでは、Vesqen 独自の USB 出力が音声を DAC に直接送ります。2.0.0 からは、7 日間の無料トライアル後、買い切りで利用できます。ライブラリ、再生、経路は引き続き無料です。</string>
     <string name="premium_strict_intro_ok">OK</string>
     <string name="premium_activation_title">アクティベーションコード</string>
     <string name="premium_activation_hint">アクティベーションコードを貼り付け</string>
