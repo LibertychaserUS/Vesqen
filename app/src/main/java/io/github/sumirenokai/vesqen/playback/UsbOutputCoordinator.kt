@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.audio.AudioTrackAudioOutput
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutput
+import androidx.media3.exoplayer.source.MediaSource.MediaPeriodId
 import io.github.sumirenokai.vesqen.library.DSD_CODEC_LABEL
 import io.github.sumirenokai.vesqen.library.codecIsLossless
 import io.github.sumirenokai.vesqen.telemetry.TelemetryMediaItemExtras
@@ -108,6 +109,10 @@ internal class UsbOutputCoordinator(
     private var configurationOrigin = UsbOutputFailureOrigin.SERVICE_START
     private var internalResumeInProgress = false
     private var selectedPlanGeneration = NO_GENERATION
+    private var selectedOfficialPeriodUid: Any? = null
+    private var selectedOfficialPeriod: MediaPeriodId? = null
+    // Only the playback thread reads and writes the period being configured by the platform sink.
+    private var platformSinkPeriod: MediaPeriodId? = null
     private var currentAudioTrack: AudioTrack? = null
     private var currentAudioTrackGeneration = NO_GENERATION
     private var currentAudioOutput: StrictGatedAudioOutput? = null
@@ -900,6 +905,8 @@ internal class UsbOutputCoordinator(
             return
         }
         val (device, profiles, capabilityCandidate) = selectedCandidate
+        val timeline = activePlayer.currentTimeline
+        val periodUid = if (timeline.isEmpty) null else timeline.getUidOfPeriod(activePlayer.currentPeriodIndex)
         val planInstalled = synchronized(lock) {
             if (!isGenerationCurrentLocked(generation)) {
                 false
@@ -909,6 +916,8 @@ internal class UsbOutputCoordinator(
                 selectedMixerFormat = null
                 selectedAudioAttributes = null
                 selectedPlanGeneration = generation
+                selectedOfficialPeriodUid = periodUid
+                selectedOfficialPeriod = null
                 true
             }
         }
@@ -947,6 +956,10 @@ internal class UsbOutputCoordinator(
         }
     }
 
+    fun onPlatformSinkConfigured(config: AudioSink.AudioSinkConfig) {
+        platformSinkPeriod = config.mediaPeriodId
+    }
+
     override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig): AudioOutput {
         val request = outputConfig.toPlatformFormat()
         val audioAttributes = outputConfig.audioAttributes.getPlatformAudioAttributes()
@@ -958,11 +971,17 @@ internal class UsbOutputCoordinator(
         val strictPlan = synchronized(lock) {
             val device = selectedDevice
             val profiles = selectedProfiles
+            val period = platformSinkPeriod
             if (
                 mode == UsbOutputMode.STRICT_BIT_PERFECT &&
                 device != null && profiles != null &&
-                selectedPlanGeneration == configurationGeneration
+                selectedPlanGeneration == configurationGeneration &&
+                (period == null || (period.periodUid == selectedOfficialPeriodUid &&
+                    (selectedOfficialPeriod == null || period == selectedOfficialPeriod)))
             ) {
+                // The renderer may prepare the next song before the app sees a transition. Keep
+                // that song muted until it has its own plan. The sequence also fences repeat one.
+                selectedOfficialPeriod = period
                 StrictOutputPlan(device, profiles, sourceFormat, configurationGeneration)
             } else {
                 null
@@ -2508,6 +2527,13 @@ internal class StrictGatedAudioOutput(
         synchronized(gateLock) {
             if (gated) false else delegateOutput.write(buffer, accessUnitCount, presentationTimeUs)
         }
+
+    // Media3 drains the previous output before opening a new one for the pending configuration.
+    override fun canReuseAudioOutput(
+        currentConfig: AudioOutputProvider.OutputConfig,
+        newFormat: AudioOutputProvider.FormatConfig,
+        newConfig: AudioOutputProvider.OutputConfig,
+    ): Boolean = false
 
     fun isReadyForActivation(): Boolean = synchronized(gateLock) {
         !gated || (!invalidated && playRequested && routeProbeStarted)

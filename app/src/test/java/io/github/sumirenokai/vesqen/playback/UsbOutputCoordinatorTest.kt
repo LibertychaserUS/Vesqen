@@ -16,6 +16,8 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRouting
+import android.media.AudioTrack
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -37,6 +39,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import io.github.sumirenokai.vesqen.library.AudioTrack as LibraryTrack
 import io.github.sumirenokai.vesqen.playback.DirectUsbReleaseResult.CLEANUP_FAILED
 import io.github.sumirenokai.vesqen.playback.DirectUsbReleaseResult.RELEASED
@@ -56,15 +59,19 @@ import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.time.Duration
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -81,11 +88,11 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 
 /**
- * Drives the shipped state machine with a real ExoPlayer and a faked platform. No renderer runs, so
- * each test calls [UsbOutputCoordinator.getAudioOutput] and the output's play() where Media3's
+ * Drives the shipped state machine with a real ExoPlayer and a faked platform. Most tests call [UsbOutputCoordinator.getAudioOutput] and the output's play() where Media3's
  * audio sink would.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -160,6 +167,97 @@ class UsbOutputCoordinatorTest {
         realPlayer.release()
         RoutableAudioTrackShadow.accepted = true
         RoutableAudioTrackShadow.rejectCoordinatorListener = false
+    }
+
+    @Test
+    fun `same format tracks have independently verified official outputs`() {
+        val audio = Files.createTempDirectory("official-usb-wav")
+        fun wav(id: String, sample: Int, frames: Int): MediaItem {
+            val file = audio.resolve("$id.wav").toFile()
+            file.writeBytes(PcmFiles.wavBytes(IntArray(frames * 2) { sample }, 48_000, 16, 2))
+            return mediaItem(mediaId = id).buildUpon().setUri(Uri.fromFile(file)).build()
+        }
+        val first = wav("first", 0x1111, frames = 9_600)
+        val second = wav("second", 0x2222, frames = 96_000)
+        val verifiedTrack = AtomicReference<String>()
+        data class Write(val sample: Int, val output: AudioTrack, val verifiedTrack: String?, val outputCount: Int)
+        val outputs = CopyOnWriteArrayList<StrictGatedAudioOutput>()
+        val writes = CopyOnWriteArrayList<Write>()
+        val recorder = ShadowAudioTrack.OnAudioDataWrittenListener { output, bytes, _ ->
+            val sample = bytes.firstOrNull()?.toInt()
+            if (sample == 0x11 || sample == 0x22) writes += Write(sample, output, verifiedTrack.get(), outputs.size)
+        }
+        val main = shadowOf(Looper.getMainLooper())
+        shadowOf(context).grantPermissions(Manifest.permission.MODIFY_AUDIO_SETTINGS)
+        shadowOf(context.packageManager).setSystemFeature(PackageManager.FEATURE_USB_HOST, true)
+        connectDacWithMixer()
+        ShadowAudioTrack.setRoutedDevice(dac)
+        coordinator = UsbOutputCoordinator(context, repository, mixerAdapter = mixer)
+        val startedProbes = mutableSetOf<StrictGatedAudioOutput>()
+        val provider = object : ForwardingAudioOutputProvider(coordinator) {
+            override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput =
+                super.getAudioOutput(config).also { if (it is StrictGatedAudioOutput) outputs += it }
+        }
+        val renderer = VesqenAudioRenderersFactory(
+            context,
+            provider,
+            onPlatformSinkConfigured = coordinator::onPlatformSinkConfigured,
+        )
+        val playback = ExoPlayer.Builder(context, renderer).build()
+        mixer.onPreferredReadback = {
+            // Readback on the application thread comes from the routed-device check, before unmute.
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                verifiedTrack.set(playback.currentMediaItem?.mediaId)
+            }
+        }
+        fun runUntil(drainMain: Boolean = true, done: () -> Boolean) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(if (drainMain) 5 else 1)
+            val rendererAdvanceLimit = android.os.SystemClock.elapsedRealtime() + 350
+            while (!done() && System.nanoTime() < deadline) {
+                if (drainMain) {
+                    main.idleFor(Duration.ofMillis(5))
+                    if (status().decisionCode == "strict_usb.waiting_for_output_play") {
+                        val probe = outputs.lastOrNull()
+                        // Robolectric needs an explicit play probe to model this routed AudioTrack.
+                        if (probe != null && startedProbes.add(probe)) {
+                            Handler(playback.playbackLooper).post(probe::play)
+                        }
+                    }
+                } else if (android.os.SystemClock.elapsedRealtime() < rendererAdvanceLimit) {
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(5))
+                }
+                Thread.sleep(3)
+            }
+        }
+        ShadowAudioTrack.addAudioDataListener(recorder)
+        try {
+            coordinator.attachPlayer(playback)
+            playback.setMediaItems(listOf(first, second))
+            idle()
+            coordinator.requestMode(UsbOutputMode.STRICT_BIT_PERFECT)
+            idle()
+            playback.prepare()
+            playback.play()
+            runUntil { writes.any { it.sample == 0x11 } }
+            val firstWrite = checkNotNull(writes.firstOrNull { it.sample == 0x11 }) {
+                "first track wrote no PCM (current status: ${status()})"
+            }
+            // The playback thread can configure another output before the app observes this write.
+            runUntil(drainMain = false) { outputs.size > firstWrite.outputCount || writes.any { it.sample == 0x22 } }
+            runUntil { writes.any { it.sample == 0x22 } }
+            val secondWrite = writes.firstOrNull { it.sample == 0x22 }
+            assertNotNull("second track wrote PCM (current status: ${status()})", secondWrite)
+            assertNotSame("same-format PCM from both tracks shared an official AudioTrack", firstWrite.output, secondWrite?.output)
+            assertTrue("each PCM write followed its track check", writes.all {
+                it.verifiedTrack == if (it.sample == 0x11) "first" else "second"
+            })
+        } finally {
+            ShadowAudioTrack.removeAudioDataListener(recorder)
+            coordinator.close()
+            playback.release()
+            ShadowAudioTrack.setRoutedDevice(null)
+            audio.toFile().deleteRecursively()
+        }
     }
 
     @Test
@@ -4305,6 +4403,7 @@ class UsbOutputCoordinatorTest {
         var clearResult = Result.success(true)
         var readbackMatches = true
         var beforeSetResult: () -> Unit = {}
+        var onPreferredReadback: () -> Unit = {}
 
         override fun profiles(device: AudioDeviceInfo): Result<List<MixerProfile>> {
             calls += "profiles(${device.id})"
@@ -4327,6 +4426,7 @@ class UsbOutputCoordinatorTest {
             audioAttributes: AudioAttributes,
         ): Result<Boolean> {
             calls += "isPreferred(${device.id})"
+            if (readbackMatches) onPreferredReadback()
             return Result.success(readbackMatches)
         }
 
