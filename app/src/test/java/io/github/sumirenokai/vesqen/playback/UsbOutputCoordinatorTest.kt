@@ -172,19 +172,20 @@ class UsbOutputCoordinatorTest {
     @Test
     fun `same format tracks have independently verified official outputs`() {
         val audio = Files.createTempDirectory("official-usb-wav")
-        fun wav(id: String, sample: Int): MediaItem {
+        fun wav(id: String, sample: Int, frames: Int): MediaItem {
             val file = audio.resolve("$id.wav").toFile()
-            file.writeBytes(PcmFiles.wavBytes(IntArray(9_600 * 2) { sample }, 48_000, 16, 2))
+            file.writeBytes(PcmFiles.wavBytes(IntArray(frames * 2) { sample }, 48_000, 16, 2))
             return mediaItem(mediaId = id).buildUpon().setUri(Uri.fromFile(file)).build()
         }
-        val first = wav("first", 0x1111)
-        val second = wav("second", 0x2222)
+        val first = wav("first", 0x1111, frames = 9_600)
+        val second = wav("second", 0x2222, frames = 96_000)
         val verifiedTrack = AtomicReference<String>()
-        data class Write(val sample: Int, val output: AudioTrack, val verifiedTrack: String?)
+        data class Write(val sample: Int, val output: AudioTrack, val verifiedTrack: String?, val outputCount: Int)
+        val outputs = CopyOnWriteArrayList<StrictGatedAudioOutput>()
         val writes = CopyOnWriteArrayList<Write>()
         val recorder = ShadowAudioTrack.OnAudioDataWrittenListener { output, bytes, _ ->
             val sample = bytes.firstOrNull()?.toInt()
-            if (sample == 0x11 || sample == 0x22) writes += Write(sample, output, verifiedTrack.get())
+            if (sample == 0x11 || sample == 0x22) writes += Write(sample, output, verifiedTrack.get(), outputs.size)
         }
         val main = shadowOf(Looper.getMainLooper())
         shadowOf(context).grantPermissions(Manifest.permission.MODIFY_AUDIO_SETTINGS)
@@ -193,7 +194,6 @@ class UsbOutputCoordinatorTest {
         ShadowAudioTrack.setRoutedDevice(dac)
         coordinator = UsbOutputCoordinator(context, repository, mixerAdapter = mixer)
         val startedProbes = mutableSetOf<StrictGatedAudioOutput>()
-        val outputs = CopyOnWriteArrayList<StrictGatedAudioOutput>()
         val provider = object : ForwardingAudioOutputProvider(coordinator) {
             override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput =
                 super.getAudioOutput(config).also { if (it is StrictGatedAudioOutput) outputs += it }
@@ -212,6 +212,7 @@ class UsbOutputCoordinatorTest {
         }
         fun runUntil(drainMain: Boolean = true, done: () -> Boolean) {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(if (drainMain) 5 else 1)
+            val rendererAdvanceLimit = android.os.SystemClock.elapsedRealtime() + 350
             while (!done() && System.nanoTime() < deadline) {
                 if (drainMain) {
                     main.idleFor(Duration.ofMillis(5))
@@ -222,7 +223,9 @@ class UsbOutputCoordinatorTest {
                             Handler(playback.playbackLooper).post(probe::play)
                         }
                     }
-                } else ShadowSystemClock.advanceBy(Duration.ofMillis(5))
+                } else if (android.os.SystemClock.elapsedRealtime() < rendererAdvanceLimit) {
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(5))
+                }
                 Thread.sleep(3)
             }
         }
@@ -236,15 +239,15 @@ class UsbOutputCoordinatorTest {
             playback.prepare()
             playback.play()
             runUntil { writes.any { it.sample == 0x11 } }
-            // Let the renderer reach the next period before the app receives its transition.
-            val firstOutputCount = outputs.size
-            runUntil(drainMain = false) { outputs.size > firstOutputCount || writes.any { it.sample == 0x22 } }
+            val firstWrite = checkNotNull(writes.firstOrNull { it.sample == 0x11 }) {
+                "first track wrote no PCM (current status: ${status()})"
+            }
+            // The playback thread can configure another output before the app observes this write.
+            runUntil(drainMain = false) { outputs.size > firstWrite.outputCount || writes.any { it.sample == 0x22 } }
             runUntil { writes.any { it.sample == 0x22 } }
-            val firstWrite = writes.firstOrNull { it.sample == 0x11 }
             val secondWrite = writes.firstOrNull { it.sample == 0x22 }
-            assertNotNull("first track wrote PCM (current status: ${status()})", firstWrite)
             assertNotNull("second track wrote PCM (current status: ${status()})", secondWrite)
-            assertNotSame("same-format PCM from both tracks shared an official AudioTrack", firstWrite?.output, secondWrite?.output)
+            assertNotSame("same-format PCM from both tracks shared an official AudioTrack", firstWrite.output, secondWrite?.output)
             assertTrue("each PCM write followed its track check", writes.all {
                 it.verifiedTrack == if (it.sample == 0x11) "first" else "second"
             })
