@@ -816,9 +816,9 @@ internal class AndroidDirectUsbRoute(
                                 }
                                 OutputSource(
                                     token,
-                                    onInterrupted = { durationMs ->
-                                        if (session === next && outputGeneration == generation) onOutputInterrupted(durationMs)
-                                    },
+                                    // A completed gap is a historical event, including when this
+                                    // renderer closes after the route has already been retired.
+                                    onInterrupted = onOutputInterrupted,
                                     onActive = { active ->
                                         if (uid != null) main.post {
                                             if (session === next && outputGeneration == generation) listener?.onOutputActive(uid, token, active)

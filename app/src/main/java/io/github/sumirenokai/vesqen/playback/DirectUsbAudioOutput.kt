@@ -92,6 +92,7 @@ class DirectUsbAudioOutput(
 
     override fun pause() {
         wantRunning = false
+        finishInterruption()
         reportDelivery(null)
         handle?.let(::settle)
     }
@@ -130,6 +131,7 @@ class DirectUsbAudioOutput(
     override fun flush() = Unit
 
     override fun stop() {
+        finishInterruption()
         endRequested = true
         handle?.let(::settle)
     }
@@ -137,6 +139,7 @@ class DirectUsbAudioOutput(
     override fun release() {
         if (released) return
         released = true
+        finishInterruption()
         reportDelivery(null)
         handle?.release()
         listeners.forEach(AudioOutput.Listener::onReleased)
@@ -167,9 +170,7 @@ class DirectUsbAudioOutput(
         val stats = target.readStats() ?: return null
         stats.asFailure()?.let(::report)
         if (!released && running && !endRequested && !failureReported) {
-            deliveryTime.sample(android.os.SystemClock.elapsedRealtime(), stats.mediaFramesDelivered)?.let {
-                sources.first().listener?.onOutputInterrupted(it)
-            }
+            reportInterruption(deliveryTime.sample(android.os.SystemClock.elapsedRealtime(), stats.mediaFramesDelivered))
         }
         reportDelivery(stats.lastDeliveredMediaFrame.takeIf { !released && running && !failureReported }, stats.mediaFramesProcessed)
         return stats
@@ -271,10 +272,21 @@ class DirectUsbAudioOutput(
         repeat(playing) { sources.removeFirst().report(false) }
     }
 
+    private fun finishInterruption() {
+        if (!deliveryTime.isTracking) return
+        val frames = handle?.readStats()?.mediaFramesDelivered
+        reportInterruption(deliveryTime.finish(android.os.SystemClock.elapsedRealtime(), frames))
+    }
+
+    private fun reportInterruption(durationMs: Long?) {
+        if (durationMs != null) sources.first().listener?.onOutputInterrupted(durationMs)
+    }
+
     /** A failure belongs to the source being written, the newest one. */
     private fun report(failure: DirectUsbFailure) {
         if (failureReported) return
         failureReported = true
+        finishInterruption()
         reportDelivery(null)
         val listener = sources.last().listener
         if (listener != null) listener.onFailed(failure) else onFailure(failure)
@@ -298,33 +310,38 @@ private class UsbDeliveryTime(private val rate: Int) {
     private var lastFrames = 0L
     // Keep fractional frames within an interval with no delivery.
     private var deficit = 0L
-    private var reported = false
+    val isTracking: Boolean get() = lastMs >= 0
 
     fun reset() {
         lastMs = -1L
         deficit = 0
-        reported = false
     }
 
     fun sample(nowMs: Long, frames: Long): Long? {
-        val elapsed = nowMs - lastMs
-        val delivered = frames - lastFrames
-        val initialized = lastMs >= 0
+        val duration = if (!isTracking) {
+            null
+        } else if (frames > lastFrames) {
+            // New delivery can end an observed gap, even if the first report includes a burst.
+            interruptionDuration(nowMs, frames).also { deficit = 0 }
+        } else {
+            deficit = missingTime(nowMs, frames)
+            null
+        }
         lastMs = nowMs
         lastFrames = frames
-        if (!initialized) return null
-
-        deficit = (deficit + elapsed * rate - delivered * 1000).coerceAtLeast(0)
-        val durationMs = (deficit / rate).takeIf { !reported && it >= 500 }
-        if (delivered > 0) {
-            // Check the completed gap before starting a new one on resumed delivery.
-            deficit = 0
-            reported = false
-        } else if (durationMs != null) {
-            reported = true
-        }
-        return durationMs
+        return duration
     }
+
+    fun finish(nowMs: Long, frames: Long?): Long? {
+        if (!isTracking) return null
+        return interruptionDuration(nowMs, frames ?: lastFrames).also { reset() }
+    }
+
+    private fun missingTime(nowMs: Long, frames: Long): Long =
+        (deficit + (nowMs - lastMs) * rate - (frames - lastFrames) * 1_000).coerceAtLeast(0)
+
+    private fun interruptionDuration(nowMs: Long, frames: Long): Long? =
+        (maxOf(deficit, missingTime(nowMs, frames)) / rate).takeIf { it >= 500 }
 }
 
 /**
