@@ -60,19 +60,22 @@ class DirectUsbAudioOutputTest {
             handle.delivered += frames
             output.positionUs
         }
-        sample(0, 0)
-        sample(600, 4800) // 100 ms delivered, 500 ms missing.
-        sample(400, 0)
-        assertEquals(listOf(500L), gaps)
         sample(100, 4800)
+        sample(500, 0)
+        sample(400, 0)
+        assertTrue(gaps.isEmpty())
+        sample(100, 4800)
+        assertEquals(listOf(900L), gaps)
         output.pause()
         sample(5000, 0)
         output.play()
         sample(0, 0)
         sample(499, 0)
-        assertEquals(listOf(500L), gaps)
+        assertEquals(listOf(900L), gaps)
         sample(2, 0)
-        assertEquals(listOf(500L, 501L), gaps)
+        output.pause()
+        assertEquals(listOf(900L, 501L), gaps)
+        output.play()
         assertFalse(output.isStalled)
         assertTrue(output.write(pcm(1), 1, 0))
     }
@@ -101,7 +104,57 @@ class DirectUsbAudioOutputTest {
 
         assertTrue(gaps.toString(), gaps.isEmpty())
         sample(520, 0)
+        output.release()
         assertEquals(listOf(520L), gaps)
+    }
+
+    @Test fun `a three second interruption is recorded with ten millisecond polling`() = verifyInterruption(10)
+
+    @Test fun `a three second interruption is recorded with hundred millisecond polling`() = verifyInterruption(100)
+
+    @Test fun `a three second interruption is recorded when a sample spans its whole duration`() = verifyInterruption(null)
+
+    @Test fun `closing the output completes an interruption without another poll`() {
+        val gaps = mutableListOf<Long>()
+        val handle = FakeHandle()
+        val output = interruptibleOutput(handle, gaps)
+        advanceDelivery(600, 0, handle, output)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(2_400))
+
+        output.release()
+        output.release()
+        assertEquals(listOf(3_000L), gaps)
+    }
+
+    private fun verifyInterruption(pollMs: Int?) {
+        val gaps = mutableListOf<Long>()
+        val handle = FakeHandle()
+        val output = interruptibleOutput(handle, gaps)
+        if (pollMs != null) repeat(3_000 / pollMs) { advanceDelivery(pollMs.toLong(), 0, handle, output) }
+        advanceDelivery(if (pollMs == null) 3_010 else 10, 480, handle, output)
+        advanceDelivery(10, 480, handle, output)
+        output.release()
+        assertEquals(listOf(3_000L), gaps)
+    }
+
+    private fun interruptibleOutput(handle: FakeHandle, gaps: MutableList<Long>): DirectUsbAudioOutput {
+        val output = DirectUsbAudioOutput(plan, UsbPcmEncoding.INT16, 16, handle, listenerFactory = {
+            object : DirectUsbAudioOutput.PlaybackListener {
+                override fun onActiveChanged(active: Boolean) = Unit
+                override fun onFailed(failure: DirectUsbFailure) = throw AssertionError(failure)
+                override fun onOutputInterrupted(durationMs: Long) { gaps += durationMs }
+            }
+        })
+        output.play()
+        output.write(pcm(prefillFrames), 1, 0)
+        advanceDelivery(10, 480, handle, output)
+        return output
+    }
+
+    private fun advanceDelivery(ms: Long, frames: Long, handle: FakeHandle, output: DirectUsbAudioOutput) {
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(ms))
+        handle.delivered += frames
+        output.positionUs
     }
 
     /** One output's handle as the session gives it; whether its epoch is acknowledged is up to the test. */
