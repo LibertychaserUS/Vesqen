@@ -433,3 +433,15 @@
   - 文案：严格 USB 的高级功能说明（`premium_strict_intro_body_not_charging`）仍写“正在开发 Vesqen 自有的 USB 输出……计划在 2.0 推出，但目前尚无法保证”，已与 beta.1 不符；“2.0 前免费”的说法与“2.0 测试版期间免费”也不完全一致。
 - Honor STF-AL00 / Android 9：本次未测（#465 的系统规则在 Android 9 上不适用；该机由其他会话托管服务）。
 - 结论：安装、versionCode 增大的同签名升级和数据保留通过（Android 15，从 GitHub 版 1.2.0 升级），升级后读取音乐的权限保留。
+
+### 2026-12-06 · 2.0.0-beta.1 第三个候选从 1.2.0 升级
+
+- 第二个候选（`9826490c`，APK `53565b60…bb6d`）通过上节的验收，但严格 USB 的高级功能说明仍写自有 USB 输出“正在开发”。所有者决定先改文案（`ac48336c`，`premium_strict_intro_body_not_charging`、`premium_status_not_charging`、`settings_premium_not_charging`，四种语言），草稿删除，附件存于被忽略的 `build/qa/release-2.0.0-beta.1/withdrawn-9826490c/`。
+- 候选：`master` 的 `ac48336c22cef9a13bd1f55994d702cc8e667d05`（2.0.0-beta.1 / 1000）手动运行的 [GitHub APK release #47623738831](https://github.com/Sumire-no-kai/Vesqen/actions/runs/47623738831)，所有者批准签名。APK SHA-256 `6c718c4eace32d6e87f0226ae1d5014b01736b37b9fcb921319030ddcf96c8ec`，与 `SHA256SUMS`、`release-manifest.json` 和草稿正文一致；证书 SHA-256 `743e96fc…6293`；aapt 显示 2.0.0-beta.1 / 1000，合并清单中没有 `requestLegacyExternalStorage`。
+- iQOO 9 V2171A / Android 15（无线 adb，常驻的 5037 服务报 `No route to host`，改用单独的 5046 服务）：
+  - 升级前：卸载第二个候选，重装 GitHub 版 1.2.0（`172110fc…`），不发送使用统计，在应用内允许读取音乐和通知，扫描出 112 首；Aira 播放至结束一次；Alive 收藏后暂停在 2:49（第 2 / 112 首）；收藏 Ambiguous Morality；新建歌单 Beta1Check 并加入 Aira。
+  - 升级：`adb install -r`。第一次被 vivo 中止（`INSTALL_FAILED_ABORTED`），原因是手机上的 Vesqen Test 仍为严格模式，系统弹出“打开 Vesqen Test 来处理 JBL Flip 7”挡住了安装确认；取消后重装成功。versionCode 17 → 1000，firstInstallTime 不变，设备上 base.apk 的哈希为 `6c718c4e…c8ec`。
+  - 升级后：`READ_MEDIA_AUDIO` 仍为 granted，第一次打开即显示完整曲库；收藏 2 首、歌单 Beta1Check 1 首、Aira“已播放 1 次”、第 2 / 112 首 Alive 停在 2:49 且已收藏、系统输出均保留。
+  - 新文案：设置中“高级功能”显示“测试版免费”；高级功能页首行为“2.0 测试版期间高级功能免费，不计入试用期。”；选择严格 USB 时的说明为新文案。高级功能页另一句“2.0 起，高级功能可以免费试用 7 天……”仍是旧说法，留到 beta.2。
+  - 严格 USB（JBL Flip 7）：USB 直接输出说明和系统授权框后接管 DAC，48 kHz / 24 位 FLAC 为 `BIT-PERFECT ACTIVE`，硬件音量 −30.1 dB；暂停后 0.65 秒归还 DAC。改回系统输出后播放正常。拖动、换曲和 96 kHz 拒绝已在上一候选上验证，本候选与上一候选只差字符串。
+- 结论：安装、versionCode 增大的同签名升级和数据保留通过（Android 15，从 GitHub 版 1.2.0 升级），升级后读取音乐的权限保留。
