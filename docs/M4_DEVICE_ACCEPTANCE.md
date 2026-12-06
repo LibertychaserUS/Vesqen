@@ -418,3 +418,18 @@
   - 重启和蓝牙。
 - 结论：安装、versionCode 增大的同签名升级和数据保留通过（Android 15 和 Android 9 都从 GitHub 版 1.1.1 升级）。
 - 发布后（2026-11-04 16:55，[Publish run #41782148820](https://github.com/Sumire-no-kai/Vesqen/actions/runs/41782148820)）：`v1.2.0` 为 Latest，标签指向 `2756c19`，附件 APK 的 SHA-256 为 `172110fc…8af3`。官网 `a9b3797` 推送后，更新文件来自发布运行生成的 `update-manifests-1.2.0`。
+
+### 2026-12-06 · 2.0.0-beta.1 CI 签名 APK 从 1.2.0 升级
+
+- 第一次候选：`master` 的 `d61ecd22`（2.0.0-beta.1 / 1000）推送后自动运行的 [GitHub APK release #47598673792](https://github.com/Sumire-no-kai/Vesqen/actions/runs/47598673792)，APK `8ba28aaf…d10e`。在 iQOO 上从 GitHub 版 1.2.0 覆盖升级后，`READ_MEDIA_AUDIO` 被系统收回，曲库显示“暂无可播放的音乐”，重新授权后数据完整。原因是 2.0 新增 `android:requestLegacyExternalStorage`（#465）。所有者选择去掉该声明（`9826490c`），草稿删除，附件存于被忽略的 `build/qa/release-2.0.0-beta.1/withdrawn-d61ecd22/`。
+- 候选：`master` 的 `9826490c8fb17fe1785d1545e3dfeb89792b4368`（2.0.0-beta.1 / 1000）手动运行的 [GitHub APK release #47619551814](https://github.com/Sumire-no-kai/Vesqen/actions/runs/47619551814)，所有者批准签名。APK SHA-256 `53565b600e4ef5fd2535cbeeda763cae8be793523583536b57ad5fa8c232bb6d`，与 `SHA256SUMS`、`release-manifest.json` 和草稿正文一致；apksigner 证书 SHA-256 `743e96fc…6293`；aapt 显示 2.0.0-beta.1 / 1000，合并清单中没有 `requestLegacyExternalStorage`。
+- iQOO 9 V2171A / Android 15（USB 和无线 adb）：
+  - 升级前：卸载第一次候选，重装 GitHub 版 1.2.0（base.apk `172110fc…`，与发布的 1.2.0 一致，备份在被忽略的 `build/qa/device-backups/iqoo-2026-12-06-before-beta1-upgrade/`）。首次启动时不发送使用统计，在应用内允许读取音乐（`READ_MEDIA_AUDIO` granted，`USER_SET`）和通知。曲库扫描出 112 首。Aira 播放至结束一次；Alive 收藏后暂停在 2:47，为队列第 2 / 112 首；收藏 Ambiguous Morality；新建歌单 Beta1Check 并加入 Aira。
+  - 升级：`adb install -r`，点过 vivo 的安装检查页。versionCode 17 → 1000，firstInstallTime 不变，设备上 base.apk 的哈希为 `53565b60…bb6d`。
+  - 升级后：`READ_MEDIA_AUDIO` 和 `POST_NOTIFICATIONS` 仍为 granted。第一次打开即显示完整曲库，不需要重新授权；收藏 2 首、歌单 Beta1Check 1 首、Aira“已播放 1 次”、第 2 / 112 首 Alive 停在 2:47 且已收藏；系统输出、使用统计关、艺术家拆分和分隔符、自动检查更新均保留；新默认值为自动跳过开启、全盘扫描关闭。
+  - 系统输出：播放、拖动进度、下一首、暂停正常，媒体会话无错误，日志无播放错误。
+  - 严格 USB（JBL Flip 7，USB Audio Class 1，48 kHz）：切换时显示高级功能说明，第一次播放显示 USB 直接输出说明和系统授权框；48 kHz / 24 位 FLAC 接管 DAC，链路页为 `BIT-PERFECT ACTIVE`、送往 DAC 24 位 / 48 kHz、欠载 0 次、硬件音量 −30.1 dB；拖动进度正常；下一首 48 kHz WAV 沿用同一次接管；队列末尾的 96 kHz FLAC 释放 DAC 并弹出“播放已停止”，只有“保留严格模式”和“切换为系统输出”（#461）；重新播放 WAV 再次接管，暂停后 0.8 秒归还 DAC（#454）。听感未单独记录。测试后输出模式改回系统输出。
+  - 其他观察：手机上的 Vesqen Test 也处在严格模式，插入 JBL 后系统弹出“打开 Vesqen Test 来处理 JBL Flip 7”，已取消，属于测试机同时装两个应用的情况。首次严格播放时弹出 vivo 的“息屏播放”说明，选择“暂不设置”。
+  - 文案：严格 USB 的高级功能说明（`premium_strict_intro_body_not_charging`）仍写“正在开发 Vesqen 自有的 USB 输出……计划在 2.0 推出，但目前尚无法保证”，已与 beta.1 不符；“2.0 前免费”的说法与“2.0 测试版期间免费”也不完全一致。
+- Honor STF-AL00 / Android 9：本次未测（#465 的系统规则在 Android 9 上不适用；该机由其他会话托管服务）。
+- 结论：安装、versionCode 增大的同签名升级和数据保留通过（Android 15，从 GitHub 版 1.2.0 升级），升级后读取音乐的权限保留。

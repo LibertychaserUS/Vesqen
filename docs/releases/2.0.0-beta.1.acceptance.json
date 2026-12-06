@@ -1,0 +1,12 @@
+{
+  "applicationId": "io.github.sumirenokai.vesqen",
+  "versionName": "2.0.0-beta.1",
+  "versionCode": 1000,
+  "sourceCommit": "9826490c8fb17fe1785d1545e3dfeb89792b4368",
+  "apkSha256": "53565b600e4ef5fd2535cbeeda763cae8be793523583536b57ad5fa8c232bb6d",
+  "certificateSha256": "743e96fcb71dc58188496819a001a27cd88d909162c5ae929c87bfa29ab86293",
+  "install": "passed",
+  "sameSignerUpgrade": "passed",
+  "dataRetention": "passed",
+  "deviceEvidence": "docs/M4_DEVICE_ACCEPTANCE.md#2026-12-06--200-beta1-ci-签名-apk-从-120-升级"
+}
