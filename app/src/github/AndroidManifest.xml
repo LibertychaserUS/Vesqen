@@ -10,9 +10,10 @@
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
-    <!-- #249: on Android 10 the same scan reads shared storage with the storage permission, where
-         Android honours this flag; Vesqen checks Environment.isExternalStorageLegacy() before it scans. -->
-    <application android:requestLegacyExternalStorage="true">
+    <!-- #465: no requestLegacyExternalStorage. An update that newly asks for it makes Android revoke the
+         storage and music permissions, so 1.x users would open 2.0 to an empty library. Android 10,
+         where only that flag would let the scan read shared storage, has no whole-storage scan. -->
+    <application>
         <activity
             android:name="io.github.sumirenokai.vesqen.updates.UpdateInstallActivity"
             android:exported="false"

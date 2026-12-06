@@ -64,9 +64,9 @@ internal class StorageScan(
 
 /**
  * Android 11 and later grant "All files access" (`MANAGE_EXTERNAL_STORAGE`). Android 9 reads shared
- * storage with the storage permission the music library already asks for, and so does Android 10
- * where the GitHub manifest's `requestLegacyExternalStorage` takes effect. Android does not document
- * that for an app that targets a newer version, so it is checked rather than assumed.
+ * storage with the storage permission the music library already asks for. Android 10 would need
+ * `requestLegacyExternalStorage`, which Vesqen does not ask for (#465), so the check below finds no
+ * legacy storage there and the scan is unavailable.
  */
 internal fun androidStorageScanAccess(context: Context): StorageScanAccess = when {
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->

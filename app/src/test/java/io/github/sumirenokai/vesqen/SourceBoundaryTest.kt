@@ -18,6 +18,15 @@ class SourceBoundaryTest {
         assertEquals("Move these to src/github: $violations", emptyMap<String, Set<String>>(), violations)
     }
 
+    @Test fun `no manifest asks for legacy external storage`() {
+        // #465: when an update newly asks for it, Android revokes the storage and music permissions,
+        // so every 1.x user would open 2.0 to an empty library. Android 10 has no whole-storage scan.
+        val manifests = sources(sharedWithPlay() + "github").filterKeys { it.endsWith("AndroidManifest.xml") }
+        assertTrue("No manifests found", manifests.keys.any { it.startsWith("src/main/") })
+        val violations = manifests.filterValues(LEGACY_STORAGE::containsMatchIn).keys
+        assertEquals("Remove requestLegacyExternalStorage (#465): $violations", emptySet<String>(), violations)
+    }
+
     @Test fun `UI code imports no Android media, USB or ExoPlayer API`() {
         // Android and player probes stay behind PlaybackTelemetry and PlaybackController, so the UI
         // shows evidence snapshots with their confidence instead of reading the platform itself.
@@ -49,8 +58,10 @@ class SourceBoundaryTest {
                 """\b(?:class|object|interface)\s+(?:ActivationLinkActivity|ActivationCodeVerifier|ActivationCodeBook|ActivationKeys)\b""",
             ),
             "support payment link" to Regex("""buymeacoffee\.com"""),
-            "all-files access" to Regex("""<uses-permission[^>]*MANAGE_EXTERNAL_STORAGE|requestLegacyExternalStorage\s*=\s*"true""""),
+            "all-files access" to Regex("""<uses-permission[^>]*MANAGE_EXTERNAL_STORAGE"""),
         )
+
+        val LEGACY_STORAGE = Regex("""requestLegacyExternalStorage\s*=\s*"true"""")
 
         val PLATFORM_PROBE_IMPORT = Regex(
             """^\s*import\s+(?:androidx\.media3\.exoplayer|android\.media|android\.hardware\.usb)\.""",
