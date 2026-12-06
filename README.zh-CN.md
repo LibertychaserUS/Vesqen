@@ -30,6 +30,8 @@
 Vesqen 是一款 Android 离线音乐播放器，无需注册账号即可播放手机中的本地音乐。播放时，它会记录音频从文件到耳机经过的每个环节；链路页上的每个数值都注明来源和获取方式。
 
 > **当前版本：** `1.2.0`，2026 年 11 月 4 日在 [GitHub Releases](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v1.2.0) 发布。Google Play 版正在封闭测试，获得 Google 批准后将上架同一版本。使用严格 USB 输出前，请先阅读[已知限制](#已知限制)。
+>
+> **测试版：** `2.0.0-beta.1`，2026 年 12 月 7 日作为[预发布版](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1)发布，新增 Vesqen 自有的 USB 输出、DSD 播放和“扫描整个存储空间”。测试过的手机和 DAC 比正式版少；安装后，不卸载 Vesqen 就无法回到 1.x。安装前请先阅读版本说明。
 
 ## 功能
 

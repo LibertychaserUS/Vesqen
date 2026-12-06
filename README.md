@@ -30,6 +30,8 @@
 Vesqen is an offline music player for Android. It plays the music stored on your phone and needs no account. While a track plays, Vesqen records each step from the file to your headphones, and the Chain page shows where every value came from and how it was obtained.
 
 > **Current version:** `1.2.0`, released on November 4, 2026 on [GitHub Releases](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v1.2.0). The Google Play version is in a closed test and will get the same version once Google approves it. Read the [known limitations](#known-limitations) before relying on strict USB output.
+>
+> **Test version:** `2.0.0-beta.1`, released on December 7, 2026 as a [pre-release](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1). It adds Vesqen's own USB output, DSD playback and Scan all storage. It has been tested on fewer phones and DACs than a regular release, and once it is installed you can't go back to 1.x without uninstalling Vesqen. Read its release notes before installing it.
 
 ## Features
 
