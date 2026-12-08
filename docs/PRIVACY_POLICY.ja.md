@@ -53,7 +53,7 @@ Vesqen は音楽ファイルを変更・削除しません。
 | --- | --- |
 | 音声ファイルの読み取り（Android 13 以降は `READ_MEDIA_AUDIO`、Android 12L 以前は `READ_EXTERNAL_STORAGE`） | 端末の音楽を検索・再生するため。 |
 | システムのフォルダ選択画面で許可したアクセス | 選択したフォルダの音楽を読むため。読み取り専用で、フォルダの登録はいつでも解除できます。 |
-| すべてのファイルへのアクセス（`MANAGE_EXTERNAL_STORAGE`、Android 11 以降、GitHub 版のみ） | 任意の設定「ストレージ全体をスキャン」にのみ使用します。Android 9 と、従来のストレージアクセスが利用できる Android 10 では、代わりに `READ_EXTERNAL_STORAGE` を使用します。Google Play 版にはこの機能がなく、「すべてのファイルへのアクセス」を要求しません。 |
+| すべてのファイルへのアクセス（`MANAGE_EXTERNAL_STORAGE`、Android 11 以降、GitHub 版のみ） | 任意の設定「ストレージ全体をスキャン」にのみ使用します。Android 9 では代わりに `READ_EXTERNAL_STORAGE` を使用します。Android 10 ではストレージ全体をスキャンできません。音楽フォルダは個別に追加できます。Google Play 版にはこの機能がなく、「すべてのファイルへのアクセス」を要求しません。 |
 | 通知（`POST_NOTIFICATIONS`） | 音楽の再生中に操作ボタンを表示するため。 |
 | メディア再生のフォアグラウンドサービスとウェイクロック | 画面を消したときやバックグラウンドでも再生を続けるため。 |
 | オーディオ設定の変更（`MODIFY_AUDIO_SETTINGS`） | 厳格 USB 出力を有効にしたとき、Android の bit-perfect USB 出力を要求するため。 |

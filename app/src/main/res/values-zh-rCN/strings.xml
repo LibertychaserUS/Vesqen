@@ -26,7 +26,7 @@
     <string name="pause_scan">暂停</string>
     <string name="resume_scan">继续</string>
     <string name="library_source_scan_failed">无法刷新此来源，已有曲目会保留。</string>
-    <string name="library_folder_access_needs_renewal">需要重新添加文件夹访问权限，才能使用其中的曲目。</string>
+    <string name="library_folder_access_needs_renewal">文件夹访问权限已失效。请重新添加该文件夹并授权，以继续播放其中的曲目。</string>
     <string name="library_source_paused">扫描已暂停</string>
     <string name="library_source_interrupted">扫描已中断；继续即可恢复</string>
     <plurals name="library_source_track_count">
@@ -71,8 +71,8 @@
     <string name="settings_system_output">系统输出</string>
     <string name="settings_system_output_body">按 Android 的普通方式播放。系统可能混音、重采样，手机音量照常可调。</string>
     <string name="settings_strict_usb_output">严格 USB 输出</string>
-    <string name="settings_strict_usb_output_body">通过 Android 官方通道向兼容的 USB DAC 输出。无法严格输出但可以继续播放的曲目，会在正在播放页和链路页注明原因。</string>
-    <string name="settings_strict_usb_output_body_direct">优先使用 Android 官方通道，也可由 Vesqen 将 PCM 直接送往 DAC。有损或需要转换的曲目会注明。播放到 DAC 不支持的格式时暂停。</string>
+    <string name="settings_strict_usb_output_body">通过 Android 官方 bit-perfect 通路向兼容的 USB DAC 输出。无法严格输出但可以继续播放的曲目，会在正在播放页和链路页注明原因。</string>
+    <string name="settings_strict_usb_output_body_direct">优先使用 Android 官方 bit-perfect 通路。该通路不可用时，Vesqen 可将 PCM 直接送往 DAC。有损或需要转换的曲目会注明。播放到 DAC 不支持的格式时暂停。</string>
     <string name="settings_strict_usb_waiting">开始播放时，Vesqen 会检查这台手机和 USB DAC 能否严格输出。</string>
     <string name="settings_strict_usb_platform_unavailable">这台手机运行 Android %1$s（API %2$d），该版本未提供官方通道。轻触查看原因。</string>
     <string name="strict_usb_unavailable_title">严格 USB 不可用</string>
@@ -364,7 +364,7 @@
     <string name="chain_strict_applying_body">Vesqen 正在重建 Media3 AudioTrack，并核对 mixer 读回与实际路由。</string>
     <string name="chain_strict_applying_body_direct">Vesqen 正在接管 %1$s，并设置采样率和音量。</string>
     <string name="chain_strict_active_title">严格 USB 输出已生效</string>
-    <string name="chain_strict_active_body">%1$s 正使用 %2$s，AudioTrack、mixer preference 与路由一致。开始播放、跳转或切换格式后的前 20 毫秒存在淡入。外部信号验证仍是独立证据。</string>
+    <string name="chain_strict_active_body">%1$s 正使用 %2$s，AudioTrack、混音器首选设置与输出路由一致。开始播放、跳转或切换格式后的前 20 毫秒存在淡入。外部信号验证仍是独立证据。</string>
     <string name="chain_strict_active_body_direct">%1$s 正以 %2$s接收 Vesqen 直接输出的音频，未经 Android 混音、重采样或软件音量调整。外部信号验证仍是独立证据。</string>
     <string name="chain_verified_title">输出已通过外部验证</string>
     <string name="chain_verified_body">记录 %1$s 精确验证了当前应用构建、手机/ROM、DAC、源格式与输出格式。方法：%2$s。</string>
@@ -460,7 +460,7 @@
     <string name="settings_dsd_rate_uniform_body">DSD64 至 DSD512 都转换为 88.2 kHz；48 kHz 系列转换为 96 kHz。</string>
     <string name="settings_dsd_rate_multiple">按 DSD 倍数</string>
     <string name="settings_dsd_rate_multiple_body">DSD64 转换为 88.2 kHz，DSD128 及以上转换为 176.4 kHz；48 kHz 系列分别为 96 kHz 和 192 kHz。</string>
-    <string name="settings_dsd_note">Vesqen 在播放时转换 DSD 文件，转换后的播放不是 bit-perfect 输出。DSD 文件只能通过系统输出播放。更改从下一首 DSD 曲目开始生效。</string>
+    <string name="settings_dsd_note">Vesqen 会在播放时将 DSD 转换为 PCM。严格 USB 模式可将转换后的 PCM 送往兼容的 USB DAC，并注明这不是 bit-perfect 输出。如需在 DSD 曲目处暂停，请开启“无法严格输出时暂停”。DSD 设置的更改从下一首 DSD 曲目开始生效。</string>
     <string name="player_output_settings">音频输出设置</string>
     <string name="detail_album_artist">专辑艺术家</string>
     <string name="detail_track_number">曲号／碟号</string>
@@ -1065,10 +1065,10 @@
     <string name="premium_free_features">曲库、播放、系统输出和链路一直免费。</string>
     <string name="premium_paid_features">高级功能目前包括严格 USB 输出。日后加入的高级功能也包含在同一次购买中。</string>
     <string name="premium_terms">可以免费试用 7 天，从严格 USB 输出第一次开始播放时计算。之后一次性买断，没有订阅。</string>
-    <string name="premium_terms_not_charging">2.0 起，高级功能可以免费试用 7 天，之后一次性买断，没有订阅。</string>
+    <string name="premium_terms_not_charging">从 2.0.0 正式版起，高级功能可以免费试用 7 天，之后可一次性购买解锁，无需订阅。</string>
     <string name="premium_strict_intro_title">严格 USB 输出是高级功能</string>
     <string name="premium_strict_intro_body">可以免费试用 7 天，从第一次开始播放时计算，到期后一次性买断。曲库、播放和链路一直免费。</string>
-    <string name="premium_strict_intro_body_not_charging">2.0 测试版期间可免费使用。部分手机未开放 Android 官方的 bit-perfect 通道，在这些手机上，Vesqen 通过自有的 USB 输出把音频直接送往 DAC。2.0 正式版起可免费试用 7 天，之后一次性买断。曲库、播放和链路一直免费。</string>
+    <string name="premium_strict_intro_body_not_charging">2.0 测试版期间可免费使用。部分手机未开放 Android 官方的 bit-perfect 通道，在这些手机上，Vesqen 通过自有的 USB 输出把音频直接送往 DAC。从 2.0.0 正式版起可免费试用 7 天，之后一次性买断。曲库、播放和链路一直免费。</string>
     <string name="premium_strict_intro_ok">确定</string>
     <string name="premium_activation_title">激活码</string>
     <string name="premium_activation_hint">粘贴激活码</string>
@@ -1108,7 +1108,7 @@
     <string name="lyrics_remove_confirm_body">Vesqen 将删除其保存的这份歌词副本。导入时所选的文件不受影响。</string>
     <string name="lyrics_remove_confirm_action">移除</string>
     <string name="lyrics_none">没有歌词</string>
-    <string name="lyrics_folder_hint">同名 .lrc 文件仅在 Vesqen 中添加的音乐文件夹里查找。</string>
+    <string name="lyrics_folder_hint">如需读取同名 .lrc 文件，请添加这首曲目所在的文件夹。在 GitHub 版中，对于“扫描整个存储空间”找到的曲目，Vesqen 也会在曲目所在的文件夹中查找同名歌词。</string>
     <string name="lyrics_unreadable">无法读取这份歌词</string>
     <string name="lyrics_unreadable_body">无法识别这份歌词的文字编码。请将歌词另存为 UTF-8 后导入。</string>
     <string name="lyrics_too_large_body">此歌词文件过大，无法读取。</string>

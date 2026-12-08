@@ -53,7 +53,7 @@ Vesqen never modifies or deletes your music files.
 | --- | --- |
 | Read audio files (`READ_MEDIA_AUDIO` on Android 13 and later; `READ_EXTERNAL_STORAGE` on Android 12L and earlier) | To find and play the music on your device. |
 | Folder access you grant in the system picker | To read music from the folders you choose. This access is read-only, and you can remove a folder at any time. |
-| All files access (`MANAGE_EXTERNAL_STORAGE`, Android 11 and later, GitHub version only) | Used only for the optional Scan all storage setting. On Android 9, and on Android 10 when legacy storage access is available, this setting uses `READ_EXTERNAL_STORAGE` instead. The Google Play version provides no whole-storage scan and does not request All files access. |
+| All files access (`MANAGE_EXTERNAL_STORAGE`, Android 11 and later, GitHub version only) | Used only for the optional Scan all storage setting. On Android 9, this setting uses `READ_EXTERNAL_STORAGE` instead. On Android 10, whole-storage scanning is unavailable. You can still add music folders individually. The Google Play version provides no whole-storage scan and does not request All files access. |
 | Notifications (`POST_NOTIFICATIONS`) | To show playback controls while music is playing. |
 | Foreground service for media playback, and wake lock | To keep playing when the screen is off or Vesqen is in the background. |
 | Modify audio settings (`MODIFY_AUDIO_SETTINGS`) | To request Android's bit-perfect USB output mode when you turn on strict USB output. |
