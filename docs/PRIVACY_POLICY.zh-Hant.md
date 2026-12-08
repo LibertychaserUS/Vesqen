@@ -53,7 +53,7 @@ Vesqen 不會修改或刪除您的音樂檔案。
 | --- | --- |
 | 讀取音訊檔案（Android 13 以上為 `READ_MEDIA_AUDIO`；Android 12L 以下為 `READ_EXTERNAL_STORAGE`） | 尋找並播放裝置上的音樂。 |
 | 在系統選取器中授予的資料夾存取權 | 讀取所選資料夾中的音樂。存取權限為唯讀，您可隨時移除資料夾的登錄。 |
-| 所有檔案存取權（`MANAGE_EXTERNAL_STORAGE`，Android 11 以上，僅限 GitHub 版） | 僅用於選用的「掃描整個儲存空間」設定。Android 9 與可使用舊版儲存存取方式的 Android 10 改用 `READ_EXTERNAL_STORAGE`。Google Play 版沒有此掃描功能，也不會要求所有檔案存取權。 |
+| 所有檔案存取權（`MANAGE_EXTERNAL_STORAGE`，Android 11 以上，僅限 GitHub 版） | 僅用於選用的「掃描整個儲存空間」設定。Android 9 使用 `READ_EXTERNAL_STORAGE`。Android 10 不支援掃描整個儲存空間，仍可個別加入音樂資料夾。Google Play 版沒有此掃描功能，也不會要求所有檔案存取權。 |
 | 通知（`POST_NOTIFICATIONS`） | 播放音樂時顯示播放控制項。 |
 | 媒體播放前景服務與喚醒鎖定 | 螢幕關閉或應用程式在背景執行時，維持音樂播放。 |
 | 修改音訊設定（`MODIFY_AUDIO_SETTINGS`） | 開啟嚴格 USB 輸出時，向 Android 要求使用 bit-perfect USB 輸出模式。 |

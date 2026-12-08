@@ -53,7 +53,7 @@ Vesqen 从不修改或删除您的音乐文件。
 | --- | --- |
 | 读取音频文件（Android 13 及以上为 `READ_MEDIA_AUDIO`；Android 12L 及以下为 `READ_EXTERNAL_STORAGE`） | 查找并播放您设备上的音乐。 |
 | 您在系统选择器中授权的文件夹访问 | 从您选择的文件夹中读取音乐。该访问为只读，您可以随时移除文件夹。 |
-| 所有文件访问（`MANAGE_EXTERNAL_STORAGE`，Android 11 及以上，仅 GitHub 版） | 仅用于可选的“扫描整个存储空间”设置。Android 9 及可使用旧版存储访问方式的 Android 10 改用 `READ_EXTERNAL_STORAGE`。Google Play 版没有这项扫描功能，也不申请“所有文件访问”。 |
+| 所有文件访问（`MANAGE_EXTERNAL_STORAGE`，Android 11 及以上，仅 GitHub 版） | 仅用于可选的“扫描整个存储空间”设置。Android 9 上使用 `READ_EXTERNAL_STORAGE`。Android 10 不支持扫描整个存储空间，仍可单独添加音乐文件夹。Google Play 版没有这项扫描功能，也不申请“所有文件访问”。 |
 | 通知（`POST_NOTIFICATIONS`） | 在播放时显示播放控制。 |
 | 媒体播放前台服务和唤醒锁 | 在熄屏或 Vesqen 处于后台时继续播放。 |
 | 修改音频设置（`MODIFY_AUDIO_SETTINGS`） | 在您开启严格 USB 输出时，请求 Android 的 bit-perfect USB 输出模式。 |

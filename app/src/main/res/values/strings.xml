@@ -467,7 +467,7 @@
     <string name="settings_dsd_rate_uniform_body">DSD64 to DSD512 all convert to 88.2 kHz; the 48 kHz family converts to 96 kHz.</string>
     <string name="settings_dsd_rate_multiple">Scale with DSD rate</string>
     <string name="settings_dsd_rate_multiple_body">DSD64 converts to 88.2 kHz and DSD128 or higher to 176.4 kHz; the 48 kHz family uses 96 kHz and 192 kHz.</string>
-    <string name="settings_dsd_note">Vesqen converts DSD files as they play, so this playback is not bit-perfect. DSD files play only through System output. Changes take effect from the next DSD track.</string>
+    <string name="settings_dsd_note">Vesqen converts DSD to PCM during playback. Strict USB mode can send the converted PCM to a compatible USB DAC and marks it as not bit-perfect. To pause on DSD tracks instead, turn on “Pause when strict output is unavailable”. DSD settings changes take effect from the next DSD track.</string>
     <string name="player_output_settings">Audio output settings</string>
     <string name="detail_album_artist">Album artist</string>
     <string name="detail_track_number">Track / disc</string>
@@ -1094,7 +1094,7 @@
     <string name="premium_free_features">Library, playback, System output and Chain are always free.</string>
     <string name="premium_paid_features">Pro features currently include strict USB output. Pro features added later are included in the same purchase.</string>
     <string name="premium_terms">You can try them free for 7 days, counted from the first time strict USB output plays. After that, a one-time purchase unlocks them. There is no subscription.</string>
-    <string name="premium_terms_not_charging">From version 2.0, you can try them free for 7 days and then unlock them with a one-time purchase. There is no subscription.</string>
+    <string name="premium_terms_not_charging">Starting with the 2.0.0 stable release, you can try Pro features free for 7 days and then unlock them with a one-time purchase. There is no subscription.</string>
     <string name="premium_strict_intro_title">Strict USB output is a Pro feature</string>
     <string name="premium_strict_intro_body">You can try it free for 7 days, counted from the first time it plays. After that, a one-time purchase unlocks it. Library, playback and Chain are always free.</string>
     <string name="premium_strict_intro_body_not_charging">It is free during the 2.0 test versions. On phones that do not offer Android’s official bit-perfect path, Vesqen’s own USB output sends the audio directly to the DAC. From 2.0.0, you can try strict USB output free for 7 days and then unlock it with a one-time purchase. Library, playback and Chain are always free.</string>
@@ -1140,7 +1140,7 @@
     <string name="lyrics_remove_confirm_body">Vesqen will delete its copy of these lyrics. The file you imported them from is not affected.</string>
     <string name="lyrics_remove_confirm_action">Remove</string>
     <string name="lyrics_none">No lyrics</string>
-    <string name="lyrics_folder_hint">Same-name .lrc files are read only from music folders added in Vesqen.</string>
+    <string name="lyrics_folder_hint">To read a matching .lrc file, add the folder that contains this track. In the GitHub version, Vesqen also looks for matching lyrics beside tracks found by Scan all storage.</string>
     <string name="lyrics_unreadable">These lyrics cannot be read</string>
     <string name="lyrics_unreadable_body">Vesqen cannot identify the text encoding of these lyrics. Save them as UTF-8 and import them.</string>
     <string name="lyrics_too_large_body">This lyrics file is too large to be read.</string>

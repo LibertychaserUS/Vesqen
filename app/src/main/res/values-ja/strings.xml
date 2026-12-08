@@ -71,8 +71,8 @@
     <string name="settings_system_output">システム出力</string>
     <string name="settings_system_output_body">Android の通常の再生経路を使います。システム側でミキシングやリサンプリングが行われることがあり、端末の音量も通常どおり調節できます。</string>
     <string name="settings_strict_usb_output">厳格 USB 出力</string>
-    <string name="settings_strict_usb_output_body">対応する USB DAC に Android の公式経路で出力します。厳格出力できなくても再生を続けられる曲は、再生画面と再生経路に理由を表示します。</string>
-    <string name="settings_strict_usb_output_body_direct">対応端末では Android の公式経路を使い、それ以外は PCM を DAC に直接出力します。非可逆の曲や変換が必要な曲には説明を表示します。DAC が対応していない形式の曲では一時停止します。</string>
+    <string name="settings_strict_usb_output_body">対応する USB DAC に Android の公式 bit-perfect 経路で出力します。厳格出力できなくても再生を続けられる曲は、再生画面と再生経路に理由を表示します。</string>
+    <string name="settings_strict_usb_output_body_direct">Android の公式 bit-perfect 経路を優先し、利用できない場合は Vesqen が PCM を DAC に直接出力します。非可逆の曲や変換が必要な曲には説明を表示します。DAC が対応していない形式の曲では一時停止します。</string>
     <string name="settings_strict_usb_waiting">再生を始めるときに、このスマートフォンと USB DAC が厳格出力に対応しているかを Vesqen が確認します。</string>
     <string name="settings_strict_usb_platform_unavailable">このスマートフォンの Android %1$s（API %2$d）には、公式の bit-perfect 出力機能がありません。タップすると詳しい理由を表示します。</string>
     <string name="strict_usb_unavailable_title">厳格 USB は使用できません</string>
@@ -460,7 +460,7 @@
     <string name="settings_dsd_rate_uniform_body">DSD64 から DSD512 まで、すべて 88.2 kHz に変換します。48 kHz 系は 96 kHz に変換します。</string>
     <string name="settings_dsd_rate_multiple">DSD の倍率に合わせる</string>
     <string name="settings_dsd_rate_multiple_body">DSD64 は 88.2 kHz、DSD128 以上は 176.4 kHz に変換します。48 kHz 系はそれぞれ 96 kHz と 192 kHz です。</string>
-    <string name="settings_dsd_note">Vesqen は DSD ファイルを再生時に変換するため、bit-perfect 出力にはなりません。DSD ファイルはシステム出力でのみ再生できます。変更は次に再生する DSD の曲から反映されます。</string>
+    <string name="settings_dsd_note">Vesqen は再生時に DSD を PCM に変換します。厳格 USB 出力モードでは、変換後の PCM を対応する USB DAC に送り、bit-perfect ではないことを表示します。DSD の曲で一時停止するには、「厳格出力できないときは一時停止」をオンにしてください。DSD 設定の変更は、次に再生する DSD の曲から反映されます。</string>
     <string name="player_output_settings">オーディオ出力の設定</string>
     <string name="detail_album_artist">アルバムアーティスト</string>
     <string name="detail_track_number">トラック / ディスク</string>
@@ -1062,13 +1062,13 @@
     </plurals>
     <string name="premium_status_trial_ended">無料トライアルは終了しました。</string>
     <string name="premium_status_unlocked">Pro 機能はロック解除済みです。</string>
-    <string name="premium_free_features">ライブラリ、再生、システム出力、経路は引き続き無料です。</string>
+    <string name="premium_free_features">ライブラリ、再生、システム出力、経路は常に無料です。</string>
     <string name="premium_paid_features">現在の Pro 機能は厳格 USB 出力です。今後追加される Pro 機能も、一度購入すれば追加料金なしで使えます。</string>
     <string name="premium_terms">厳格 USB 出力で初めて再生したときから 7 日間、無料で試せます。その後は買い切りで利用できます。サブスクリプションではありません。</string>
-    <string name="premium_terms_not_charging">バージョン 2.0 からは、7 日間の無料トライアル後、買い切りで利用できます。サブスクリプションではありません。</string>
+    <string name="premium_terms_not_charging">2.0.0 正式版からは、Pro 機能を 7 日間無料で試せます。その後は買い切りで利用でき、サブスクリプションの登録は不要です。</string>
     <string name="premium_strict_intro_title">厳格 USB 出力は Pro 機能です</string>
-    <string name="premium_strict_intro_body">厳格 USB 出力で初めて再生したときから 7 日間、無料で試せます。その後は買い切りで利用できます。ライブラリ、再生、経路は引き続き無料です。</string>
-    <string name="premium_strict_intro_body_not_charging">2.0 のテスト版の間は無料です。Android の公式 bit-perfect 出力機能が使えないスマートフォンでは、Vesqen 独自の USB 出力が音声を DAC に直接送ります。2.0.0 からは、7 日間の無料トライアル後、買い切りで利用できます。ライブラリ、再生、経路は引き続き無料です。</string>
+    <string name="premium_strict_intro_body">厳格 USB 出力で初めて再生したときから 7 日間、無料で試せます。その後は買い切りで利用できます。ライブラリ、再生、経路は常に無料です。</string>
+    <string name="premium_strict_intro_body_not_charging">2.0 のテスト版の間は無料です。Android の公式 bit-perfect 出力機能が使えないスマートフォンでは、Vesqen 独自の USB 出力が音声を DAC に直接送ります。2.0.0 正式版からは、7 日間の無料トライアル後、買い切りで利用できます。ライブラリ、再生、経路は常に無料です。</string>
     <string name="premium_strict_intro_ok">OK</string>
     <string name="premium_activation_title">アクティベーションコード</string>
     <string name="premium_activation_hint">アクティベーションコードを貼り付け</string>
@@ -1108,7 +1108,7 @@
     <string name="lyrics_remove_confirm_body">Vesqen が保存している歌詞のコピーを削除します。インポート元のファイルには影響しません。</string>
     <string name="lyrics_remove_confirm_action">削除</string>
     <string name="lyrics_none">歌詞がありません</string>
-    <string name="lyrics_folder_hint">同名の .lrc ファイルは、Vesqen に追加した音楽フォルダ内でのみ検索します。</string>
+    <string name="lyrics_folder_hint">同名の .lrc ファイルを読み込むには、この曲が入っているフォルダを追加してください。GitHub 版では「ストレージ全体をスキャン」で見つかった曲についても、曲と同じフォルダにある同名の歌詞ファイルを探します。</string>
     <string name="lyrics_unreadable">この歌詞を読み込めません</string>
     <string name="lyrics_unreadable_body">この歌詞の文字コードを判別できません。UTF-8 で保存し直してからインポートしてください。</string>
     <string name="lyrics_too_large_body">この歌詞ファイルは大きすぎるため、読み込めません。</string>
