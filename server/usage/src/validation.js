@@ -48,7 +48,7 @@ export async function readBoundedText(body, maximum, timeoutMs = 5000, status = 
       if (timedOut) throw new InvalidRequest(408);
       if (done) break;
       size += value.byteLength;
-      if (size > maximum) { await reader.cancel(); throw new InvalidRequest(status); }
+      if (size > maximum) { void reader.cancel().catch(() => {}); throw new InvalidRequest(status); }
       chunks.push(value);
     }
     const bytes = new Uint8Array(size);

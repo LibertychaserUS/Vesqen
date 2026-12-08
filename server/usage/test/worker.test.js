@@ -34,6 +34,32 @@ test('strict payload rejects extra identifiers wrong types and oversized streame
   assert.equal(env.DB.rows('SELECT * FROM daily_totals').length,0);
 });
 
+test('an oversized stream stays 413 when cancellation rejects and releases its read lock',async t=>{
+  const env=environment();t.after(()=>env.DB.close());
+  let cancelCalled=false;
+  const stream=new ReadableStream({
+    start(controller){controller.enqueue(new Uint8Array(4097));},
+    cancel(){cancelCalled=true;return Promise.reject(new Error('cancel failed'));},
+  });
+  const response=await handle(new Request('https://example.invalid/v1/usage',{method:'POST',body:stream,duplex:'half',headers:{'content-type':'application/json'}}),env,now);
+  assert.equal(response.status,413);
+  assert.equal(cancelCalled,true);
+  assert.equal(stream.locked,false);
+  assert.equal(env.DB.rows('SELECT * FROM daily_totals').length,0);
+});
+
+test('an oversized stream stays 413 when cancellation never settles', {timeout:250}, async t=>{
+  const env=environment();t.after(()=>env.DB.close());
+  const stream=new ReadableStream({
+    start(controller){controller.enqueue(new Uint8Array(4097));},
+    cancel(){return new Promise(()=>{});},
+  });
+  const response=await handle(new Request('https://example.invalid/v1/usage',{method:'POST',body:stream,duplex:'half',headers:{'content-type':'application/json'}}),env,now);
+  assert.equal(response.status,413);
+  assert.equal(stream.locked,false);
+  assert.equal(env.DB.rows('SELECT * FROM daily_totals').length,0);
+});
+
 test('unsupported media malformed JSON encoding method query and route cannot persist',async t=>{
   const env=environment();t.after(()=>env.DB.close());
   assert.equal((await handle(request(ping(),'/v1/usage',{'content-type':'text/plain'}),env,now)).status,415);
