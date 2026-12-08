@@ -10,7 +10,7 @@
 <p align="center"><strong>Android 离线音乐播放器。每首歌，都有一份链路注记。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Sumire-no-kai/Vesqen/releases/latest"><img src="https://img.shields.io/github/v/release/Sumire-no-kai/Vesqen?color=7A4F00" alt="最新版本"></a>
+  <a href="https://github.com/Sumire-no-kai/Vesqen/releases/latest"><img src="https://img.shields.io/github/v/release/Sumire-no-kai/Vesqen?color=7A4F00" alt="最新稳定版"></a>
   <a href="app/build.gradle.kts"><img src="https://img.shields.io/badge/Android-9.0%2B%20(API%2028%2B)-3DDC84?logo=android&amp;logoColor=white" alt="Android 9.0 及以上"></a>
   <a href="https://github.com/Sumire-no-kai/Vesqen/actions/workflows/android.yml"><img src="https://github.com/Sumire-no-kai/Vesqen/actions/workflows/android.yml/badge.svg?branch=master" alt="Android CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-536B1E" alt="许可证：Apache 2.0"></a>
@@ -18,7 +18,8 @@
 
 <p align="center">
   <a href="https://vesqen.sumirenokai.com/zh/">官网</a> ·
-  <a href="https://github.com/Sumire-no-kai/Vesqen/releases/latest">下载</a> ·
+  <a href="https://github.com/Sumire-no-kai/Vesqen/releases/latest">下载稳定版</a> ·
+  <a href="https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1">2.0 公测版</a> ·
   <a href="https://vesqen.sumirenokai.com/zh/changelog/">更新日志</a> ·
   <a href="https://vesqen.sumirenokai.com/zh/status/">已知问题与计划</a> ·
   <a href="https://vesqen.sumirenokai.com/zh/privacy/">隐私政策</a> ·
@@ -27,11 +28,14 @@
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-Vesqen 是一款 Android 离线音乐播放器，无需注册账号即可播放手机中的本地音乐。播放时，它会记录音频从文件到耳机经过的每个环节；链路页上的每个数值都注明来源和获取方式。
+Vesqen 是一款 Android 离线音乐播放器，无需账号即可播放本地音乐。链路页展示源文件、解码、处理和音频输出，并注明每项数据的来源和获取方式。
 
-> **当前版本：** `1.2.0`，2026 年 11 月 4 日在 [GitHub Releases](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v1.2.0) 发布。Google Play 版正在封闭测试，获得 Google 批准后将上架同一版本。使用严格 USB 输出前，请先阅读[已知限制](#已知限制)。
->
-> **测试版：** `2.0.0-beta.1`，2026 年 12 月 7 日作为[预发布版](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1)发布，新增 Vesqen 自有的 USB 输出、DSD 播放和“扫描整个存储空间”。测试过的手机和 DAC 比正式版少；安装后，不卸载 Vesqen 就无法回到 1.x。安装前请先阅读版本说明。
+| GitHub 发布渠道 | 版本 | 主要内容 |
+| --- | --- | --- |
+| 稳定版 | [1.2.0](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v1.2.0) | 本地播放、曲库、歌词和链路页。严格 USB 输出使用 Android 官方通路。 |
+| 公测版 | [2.0.0-beta.1](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1) | 新增 Vesqen 自有 USB 输出、DSD 转 PCM 播放和可选的全盘扫描。 |
+
+2.0 公测版通过 GitHub 预发布，实机测试覆盖有限。从 1.2.0 覆盖安装可保留应用数据。若要退回 1.x，需先卸载 Vesqen，曲库记录、播放列表、收藏和设置会随之删除。
 
 ## 功能
 
@@ -41,77 +45,70 @@ Vesqen 是一款 Android 离线音乐播放器，无需注册账号即可播放�
   <img src="docs/readme/library-zh.png" width="250" alt="曲库：歌曲列表和字母索引">
 </p>
 
+*截图来自 Vesqen 1.2.0。*
+
 - **曲库**：通过 Android 媒体库查找音乐，也可以自行添加文件夹。支持按歌曲、专辑、艺术家、文件夹、流派和歌单浏览，支持收藏；播放队列可以编辑，下次打开时仍会保留。
 - **格式**：无损格式 FLAC、ALAC、WAV、AIFF，以及 MP3、AAC、Ogg Vorbis、Opus，具体以手机解码器的支持为准。
 - **后台播放**：可在通知栏和锁屏上直接控制。
 - **链路页**：显示源文件、解码器、AudioTrack 和 Android 混音器（mixer）报告的信息，以及输出路由。每个数值均标明是实测、推导还是估算，以及观测时间。在 Android 13 及以上版本中，还会显示系统报告的蓝牙编码、采样率和位深。
-- **严格 USB 输出**（Android 14 及以上）：连接兼容的 DAC 时，向 Android 请求官方的 bit-perfect USB 模式。条件无法满足时，Vesqen 会停止播放并说明原因，不会自动切换回系统输出。
+- **严格 USB 输出**。1.2.0 需要兼容的 USB DAC 和提供 Android 官方 bit-perfect 通路的手机。官方通路仅适用于 Android 14 及以上版本。
 - **输出验证记录**：支持导入验证记录。只有由 Vesqen 验证签发方签名，且与应用版本、手机和系统、DAC、源格式、输出格式完全一致的记录，才会使链路页显示 `BIT-PERFECT VERIFIED`。
 - **应用更新**：GitHub 版每天最多检查一次新版本，仅在你同意后下载，并核对文件的 SHA-256 和签名，安装时由 Android 请你确认。
 - **设备报告**：遇到问题时，可以生成一份包含手机型号、Android 版本和输出路径的报告，查看完整内容后再选择分享、发送邮件或上传。
 - **界面语言**：English、简体中文、繁體中文、日本語。
 
+## 2.0 公测版新增功能
+
+- **Vesqen 自有 USB 输出**。当 Android 官方 bit-perfect 通路不可用时，Vesqen 可将 PCM 直接送往兼容的 USB Audio Class 设备，Android 9 至 13 也可使用。链路页显示送往 DAC 的格式、硬件音量和传输统计。
+- **DSD 播放**。DSF 和 DSDIFF（`.dff`）曲目会转换为 PCM。链路页会标明转换。严格 USB 模式可继续播放并注明原因，也可设为遇到需转换的曲目时暂停。
+- **曲库与播放**。GitHub 版可选择「扫描整个存储空间」，查找共享存储、SD 卡和 U 盘中的音乐、封面和同名歌词。公测版还合并了通过多个来源发现的重复曲目，修复了已测试的高通设备上的 ALAC 播放问题，并新增跨文件夹连续播放。
+
+完整改动与硬件限制见 [2.0.0-beta.1 发布说明](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1#中文)。
+
 ## 输出状态
 
 | 状态 | 含义 |
 | --- | --- |
-| `SYSTEM MIXED` | Android 的常规播放路径，系统可能进行混音、重采样或添加系统音效。 |
-| `BIT-PERFECT AVAILABLE` | 已连接的 USB DAC 提供匹配的 bit-perfect 混音配置，严格输出尚未启用。 |
-| `BIT-PERFECT REQUESTED` | Vesqen 正在准备严格 USB 输出，并核对混音器和路由。 |
-| `BIT-PERFECT ACTIVE` | Android 报告的 AudioTrack、混音器设置和路由均与文件一致。这是来自 Android 端的证据，并非外部测量结果。 |
-| `BIT-PERFECT VERIFIED` | 一份来自外部测量的签名记录，与当前设备和格式的组合完全一致。 |
-| 严格输出已停止 | 严格输出的条件无法满足，播放已停止。 |
+| `SYSTEM MIXED` | 音频经 Android 常规播放路径输出，系统可能进行混音、重采样或添加音效。 |
+| `BIT-PERFECT AVAILABLE` | 可使用兼容的 USB 输出通路，严格输出尚未生效。 |
+| `BIT-PERFECT REQUESTED` | Vesqen 正在准备 USB 输出并核对所选通路的设置。 |
+| `BIT-PERFECT ACTIVE` | 使用 Android 官方通路时，AudioTrack 格式、混音器设置和路由一致。使用 Vesqen 自有通路时，USB 输出已配置并正在向 DAC 发送音频。 |
+| `BIT-PERFECT VERIFIED` | 一份经过签名的外部测量记录与当前应用构建、手机及系统、DAC、源格式和输出格式完全一致。 |
+| `STRICT OUTPUT STOPPED` | 严格输出无法继续，播放已暂停或停止。 |
 
-状态仅依据证据显示，不会向更高等级提升：处于 ACTIVE 的路径不会被称为已验证，无损文件也不会被称为 bit-perfect。
+对于转换后的 DSD 等可继续播放的曲目，2.0 公测版会显示「本曲未严格输出」并说明原因。确认 DAC 的最终输出需要外部测量。
 
-播放器和自研 USB 输出的工作方式，见[技术说明](docs/TECHNICAL_OVERVIEW.zh-CN.md)。
+播放器和自有 USB 输出的工作方式，见[技术说明](docs/TECHNICAL_OVERVIEW.zh-CN.md)。
 
 ## 下载与安装
 
-- **GitHub Releases**：每个[版本](https://github.com/Sumire-no-kai/Vesqen/releases)均附有签名的 APK 及其 SHA-256，详细安装步骤请参阅官网[支持页面](https://vesqen.sumirenokai.com/zh/support/#install-title)。应用签名证书的 SHA-256 为
-  `74:3E:96:FC:B7:1D:C5:81:88:49:68:19:A0:01:A2:7C:D8:8D:90:91:62:C5:AE:92:9C:87:BF:A2:9A:B8:62:93`，
-  可使用 `apksigner verify --print-certs` 核对。GitHub 版和 Google Play 版使用同一签名密钥，通过任一渠道更新都会保留你的曲库。
-- **Google Play**：正在进行封闭测试，获得 Google 批准后将公开上架。Play 版由 Google Play 负责更新，GitHub 版由应用自行更新。
-- **系统要求**：Android 9.0 及以上。严格 USB 输出需要 Android 14 及以上版本和兼容的 USB DAC。Android 8.0 和 8.1 可继续使用 1.0.0-beta.3。
+- **GitHub Releases**。日常使用可选择[最新稳定版](https://github.com/Sumire-no-kai/Vesqen/releases/latest)，体验 2.0 功能可下载[公测版](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1)。各版本提供签名 APK 和 SHA-256 校验值。安装步骤见官网[支持页面](https://vesqen.sumirenokai.com/zh/support/#install-title)。
+- **应用更新**。1.2.0 检查稳定版更新。加入公测需从 GitHub 安装公测 APK，之后可在应用内接收后续公测版。Google Play 保留 1.x 系列，并负责其分发版本的更新。
+- **系统要求**。Android 9.0 及以上，严格 USB 输出需要兼容的 USB 设备。Android 8.0 和 8.1 可使用 [1.0.0-beta.3](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v1.0.0-beta.3)。
 
-## 价格
+GitHub 和 Google Play 版使用同一应用签名密钥。可使用 `apksigner verify --print-certs` 核对证书。
 
-Vesqen 1.x 免费。曲库、播放和链路功能永久免费。严格 USB 输出等高级功能在 2.0 之前免费使用；自 2.0 起提供 7 天免费试用，之后可一次性买断。不提供订阅，也没有广告。
+`74:3E:96:FC:B7:1D:C5:81:88:49:68:19:A0:01:A2:7C:D8:8D:90:91:62:C5:AE:92:9C:87:BF:A2:9A:B8:62:93`
 
-## 计划
+## 试用与计划
 
-不注明具体日期，先后顺序可能根据反馈调整。详细内容和进展请参阅 [issue #163](https://github.com/Sumire-no-kai/Vesqen/issues/163) 和各[里程碑](https://github.com/Sumire-no-kai/Vesqen/milestones)。
+1.x 和 2.0 公测版的全部功能均可免费使用。曲库、播放、系统输出和链路功能始终免费。2.0.0 正式版将为严格 USB 输出等高级功能提供 7 天免费试用，从首次使用时开始计算，之后可一次性购买解锁。应用无订阅和广告。
 
-- **2.0**：Vesqen 自研的 USB 输出，使未开放官方 bit-perfect 通路的手机也能实现严格直出（正在开发，目前尚无法保证）；严格 USB 输出保持每种音源的格式，包括将 16 位音源补零后送入 24 位通道；使用真实的 DAC 和外部测量设备进行逐样本验证，形成首条 `BIT-PERFECT VERIFIED` 记录；高级功能提供 7 天免费试用，之后可一次性买断。
+2.0.0 计划扩大 USB DAC 测试范围，并通过外部设备进行逐样本测量，形成首条输出验证记录。进展见[已知问题与计划](https://github.com/Sumire-no-kai/Vesqen/issues/163)和[里程碑](https://github.com/Sumire-no-kai/Vesqen/milestones)。
 
 ## 隐私
 
-自 2.0 起，GitHub 版可选择扫描共享存储空间，查找音乐及相关封面和歌词。此功能默认关闭，扫描结果只保存在设备上。权限和关闭方式见[隐私政策](docs/PRIVACY_POLICY.zh-CN.md)。
+从 2.0 公测版起，GitHub 版可选择扫描共享存储空间，查找音乐及相关封面和歌词。Android 10 可单独添加音乐文件夹。此功能默认关闭，扫描结果只保存在设备上。权限和关闭方式见[隐私政策](docs/PRIVACY_POLICY.zh-CN.md)。
 
 播放和曲库从不使用网络，曲库、歌单和播放次数均保存在应用的私有存储中，仅存在于你的手机上。自 1.0.0-beta.2 起，应用会在以下三种情况下使用网络，每一项均可关闭：每天最多一次、不包含任何标识符的使用统计（在欧盟、欧洲经济区、英国、中国大陆和韩国，仅在你同意后发送）；你自行选择上传的设备报告；以及 GitHub 版的更新检查。[隐私政策](https://vesqen.sumirenokai.com/zh/privacy/)（[English](https://vesqen.sumirenokai.com/privacy/)）列明了每一项发送的内容和保留期限，在应用的“设置 → 隐私政策”中也可查看。
 
 ## 已知限制
 
-- 目前尚无任何手机和 DAC 的组合通过 bit-perfect 验证，因此还没有 `BIT-PERFECT VERIFIED` 记录。
-- 严格 USB 输出尚未在真实的 DAC 上得到确认。许多手机即使运行 Android 14 及以上版本，也未开放 Android 的 bit-perfect 通路；目前测试过的 Android 14 及以上手机（vivo 和 iQOO，Android 15 和 16）均未开放。在这些手机上，严格模式会停止播放并说明原因。请将所有组合视为未经验证。
-- Android 13 及以下版本没有官方的 bit-perfect 混音接口，因此无法使用严格 USB 输出。
-- 即使手机开放了 bit-perfect 通路，目前播放大多数文件时严格 USB 输出也会停止：Vesqen 交给 Android 的是浮点音频，而 USB DAC 的 bit-perfect 格式为整数。该问题将与计划在 2.0 推出的 Vesqen 自研 USB 输出一并解决。
-- 严格 USB 模式下切换曲目时会有短暂间隔，无缝专辑也不例外。
-- 系统媒体库歌曲要读取同名 `.lrc` 文件，需要 Android 10 及以上版本，并添加包含这些歌曲的文件夹。在 Android 9 上，只有通过“添加音乐文件夹”加入的歌曲才会读取。
-- 文件夹同时在系统媒体库和“添加音乐文件夹”中时，其中的歌曲会显示两次（[#267](https://github.com/Sumire-no-kai/Vesqen/issues/267)）。
-- 8 位、浮点、A-law 和 µ-law 的 AIFF 文件无法播放。
-- 在我们的 iQOO 9 测试机上，ALAC 文件无法播放，因为手机的高通解码器不接受 Vesqen 传入的配置数据。使用同款解码器的其他手机很可能也受影响。计划随 2.0 修复（[#270](https://github.com/Sumire-no-kai/Vesqen/issues/270)）。
-- 在 Android 9 上，手机和 SD 卡上路径相同的文件夹仍会合并显示为一个文件夹。
-- 蓝牙无法实现 bit-perfect。链路页可以说明 Vesqen 这一环节除开始播放、跳转或切换格式后的前 20 毫秒淡入外未改动音频，但手机仍会为蓝牙传输重新编码。
-- Media3 在开始播放、跳转或切换格式后，会对前 20 毫秒做淡入，严格 USB 输出同样如此。严格输出的修复计划随 2.0 提供。
-- Vesqen 在后台被系统停止后，重新打开应用即可恢复播放队列。我们测试过的手机仅将耳机按键发送给系统内置名单中的音乐应用，因此暂时无法直接通过耳机按键恢复播放；在 Android 13 及以上版本中，通知栏和锁屏上的播放按钮也无法使其恢复。
-- 在 vivo 手机上，需要在系统的通知设置中为 Vesqen 开启“锁屏通知”，锁屏上才会显示 Vesqen 的播放控件。
-- 部分手机厂商的系统会自行暂停音乐。例如在我们的 vivo 测试机上，使用音量键将媒体音量调至 0 约三分钟后，系统暂停了 Vesqen。
-- 长时间播放和中断测试：接有线耳机播放 8 小时（Android 9）、关屏播放 4 小时（Android 15）、来电（Android 16 模拟器）、拔出有线耳机和断开蓝牙耳机（Android 15）均已通过。
-- Vesqen 不支持将数据迁移至新手机，收藏、歌单和设置会保留在原手机上。
-- 尚未在折叠屏上测试，高刷新率下的流畅度也尚未测量。TalkBack 和三键导航已在 Android 16 模拟器上检查，尚未在真机上测试。
+- **稳定版 1.2.0**。严格 USB 输出依赖 Android 官方 bit-perfect 通路，许多手机未提供该通路。格式、播放和曲库的限制见 [1.2.0 发布说明](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v1.2.0)。
+- **公测版 2.0.0-beta.1**。自有 USB 输出已在运行 Android 15 的 iQOO 9 和 JBL Flip 7 USB 扬声器组合上测试，UAC2 和异步 DAC 的实机测试仍待补充。DSD 会转换为 PCM 播放，Android 10 暂不支持「扫描整个存储空间」。详情见[公测版发布说明](https://github.com/Sumire-no-kai/Vesqen/releases/tag/v2.0.0-beta.1#中文)。
+- **输出验证**。目前没有任何手机与 DAC 的组合取得外部 bit-perfect 验证记录。手机会为蓝牙传输重新编码音频。
 
-每个版本的发布说明都会列出当时的限制，各版本的主要变化汇总在[更新日志](https://vesqen.sumirenokai.com/zh/changelog/)中。
+两个发布渠道的详细情况见官网[已知问题与计划](https://vesqen.sumirenokai.com/zh/status/)。
 
 ## 反馈与支持
 
