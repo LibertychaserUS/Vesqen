@@ -6,6 +6,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, wri
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
 import {decode, display, encode, signCode, verifyCode} from '../src/activation-code.js';
 import {Database} from './database.js';
 
@@ -16,7 +17,7 @@ export const VECTOR = {
   code: '043G2000000G278PHVTMZGE5NFP674D4NJNW1J79H4S7Q92ZPJCSHAGMZ0H0TJ94XFXH26FEX52MAGGK68GH80V8MSMB3M3EWPKZHGY4T1TF13KB1H84A',
 };
 
-const script = new URL('../scripts/activation-codes.js', import.meta.url).pathname;
+const script = fileURLToPath(new URL('../scripts/activation-codes.js', import.meta.url));
 
 function freshKey() {
   const {privateKey} = generateKeyPairSync('ec', {namedCurve:'prime256v1'});
